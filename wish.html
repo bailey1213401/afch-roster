@@ -91,6 +91,30 @@
   .hint { display: none; margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
   .hint.on { display: block; background: #fff8e6; color: #7a4b00; }
   .hint.hot { display: block; background: #ffecec; color: #a31515; }
+  /* 1·2순위 달력 */
+  .rk h2 .rb { display: inline-block; border-radius: 10px; padding: 1px 10px; color: #fff; margin-right: 4px; }
+  .rk[data-r="1"] h2 .rb { background: #cc0000; }
+  .rk[data-r="2"] h2 .rb { background: #0b5394; }
+  .step { font-weight: 700; margin: 12px 0 6px; font-size: 14px; }
+  .step:first-of-type { margin-top: 4px; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; user-select: none; -webkit-user-select: none; touch-action: none; }
+  .cal .wd { text-align: center; font-size: 12px; color: var(--muted); padding: 2px 0; }
+  .cal .wd.sun, .cal .d.sun > b { color: #c62828; }
+  .cal .wd.sat, .cal .d.sat > b { color: #1565c0; }
+  .cal .d { position: relative; height: 48px; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 3px; cursor: pointer; overflow: hidden; }
+  .cal .d > b { font-size: 15px; line-height: 1.2; }
+  .cal .d .mk { font-size: 10px; line-height: 1.1; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 1px; }
+  .cal .d .mk.r1 { color: #cc0000; } .cal .d .mk.r2 { color: #0b5394; }
+  .cal .d .ov { position: absolute; bottom: 1px; right: 3px; font-size: 9px; color: #b26a00; font-weight: 700; }
+  .cal .d.has { background: #fff7fa; }
+  .cal .d.sel { background: var(--accent); border-color: var(--accent); }
+  .cal .d.sel > b, .cal .d.sel .mk, .cal .d.sel .ov { color: #fff !important; }
+  .chips label { cursor: pointer; }
+  .chips[data-f=code] label { padding: 5px 10px; font-size: 14px; }
+  .ents { margin-top: 10px; }
+  .ent { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; margin-top: 6px; background: #fffafc; font-size: 14px; }
+  .ent > span { flex: 1; }
+  .addbtn { width: 100%; margin-top: 10px; font-weight: 700; border-color: var(--accent); color: var(--accent-d); }
   /* 📅 최신 근무표 (관리자가 공지한 표) */
   .rs-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 8px; -webkit-overflow-scrolling: touch; }
   table.rs { border-collapse: separate; border-spacing: 0; font-size: 12px; }
@@ -133,29 +157,20 @@
       <label class="f" for="pick">이름</label>
       <select id="pick" class="hidden"></select>
       <input type="text" id="name" maxlength="40" placeholder="예: 김지현 (계급 없이 이름만)" style="margin-top:6px">
-      <div class="note" style="margin-top:6px">한 번에 여러 날짜를 낼 수 있습니다. 다시 내면 담당자가 마지막 것을 확인합니다.</div>
+      <div class="note" style="margin-top:6px">1순위·2순위는 달력에서 날짜를 고르고, 3순위는 자유롭게 적습니다. 다시 내면 담당자가 마지막 것을 확인합니다.</div>
     </div>
 
+    <div id="ranks"></div>
+
     <div class="card">
-      <h2>날짜별 원티드</h2>
-      <div id="items"></div>
-      <button type="button" id="add">+ 날짜 추가</button>
+      <h2><span class="rb" style="display:inline-block;border-radius:10px;padding:1px 10px;color:#fff;background:#38761d;margin-right:4px">3순위</span> <span class="note">자유롭게 적기</span></h2>
+      <textarea id="free" maxlength="500" placeholder="예: 12일 감염관리 교육(지시) / 20~22일 훈련 / 가능하면 주말 한 번 쉬고 싶어요"></textarea>
+      <div class="note" style="margin-top:6px">지시에 의한 <b>교육·출장·훈련·전출</b> 등은 여기에 <b>일자</b>와 <b>교육 제목</b>을 남겨 주세요.</div>
     </div>
 
     <div class="card">
       <label class="f" for="memo">하고 싶은 말 (선택)</label>
       <textarea id="memo" maxlength="500" placeholder="예: 4~5일 가족여행"></textarea>
-    </div>
-
-    <div class="card">
-      <h2>순위·종류 뜻</h2>
-      <table class="rank">
-        <tr><td><b>희망</b></td><td>그날 이 근무(또는 휴무)였으면 좋겠다</td></tr>
-        <tr><td><b>금지</b></td><td>그날 이 근무는 빼 달라</td></tr>
-        <tr><td><b>1순위</b></td><td>꼭 필요함 (가장 먼저 지킴)</td></tr>
-        <tr><td><b>2순위</b></td><td>되면 좋음</td></tr>
-        <tr><td><b>3순위</b></td><td>들어주면 고마움</td></tr>
-      </table>
       <div class="note" style="margin-top:6px">필요 인원·밤번 간격 같은 규칙 때문에 못 들어줄 수도 있습니다.</div>
     </div>
 
@@ -308,7 +323,14 @@
   const CFG = window.APP_CONFIG || {};
   const $ = s => document.querySelector(s);
   const WD = ['일', '월', '화', '수', '목', '금', '토'];
-  const CODES = ['휴', 'D', 'E', 'N'];
+  // 고를 수 있는 것 (간호에서 정한 순서). [근무표 코드, 보이는 이름, 달력에 쓰는 짧은 이름]
+  const WCODES = [['정', '정기휴가', '정기'], ['휴', '휴무(OFF)', '휴'], ['공', '공가', '공가'], ['정A', '오전반가', '오전'], ['정P', '오후반가', '오후'],
+    ['청', '청원휴가', '청원'], ['보', '보건휴가', '보건'], ['포', '포상휴가', '포상'], ['교', '교육', '교육'],
+    ['D', 'D', 'D'], ['E', 'E', 'E'], ['N', 'N', 'N'], ['1', '1', '1'], ['TS', 'TS', 'TS']];
+  const NAME = {}, SHORT = {};
+  WCODES.forEach(([c, n, s]) => { NAME[c] = n; SHORT[c] = s; });
+  const OFFSET = ['휴', '정', '청', '보', '공', '포'];   // 하루 통째로 쉬는 것: 같은 날 몰리면 ⚠
+  const codeName = c => String(c || '').split(',').map(x => x === '휴' ? '휴무' : (NAME[x] || x)).join(',');
   const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
   let sbc = null;
   const SB = () => sbc || (sbc = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } }));
@@ -339,37 +361,108 @@
   document.title = label + ' 원티드 신청';
   $('#title').textContent = label + ' 원티드 신청';
   const nDays = new Date(Y, M, 0).getDate();
-  const dayOpts = '<option value="">날짜</option>' + Array.from({ length: nDays }, (_, i) => {
-    const w = new Date(Y, M - 1, i + 1).getDay();
-    return '<option value="' + (i + 1) + '">' + M + '/' + (i + 1) + ' (' + WD[w] + ')</option>';
-  }).join('');
-
-  let seq = 0;
-  function addItem() {
-    const id = 'i' + (seq++);
-    const el = document.createElement('div');
-    el.className = 'item';
-    el.innerHTML =
-      '<div class="row"><select data-f="day">' + dayOpts + '</select>' +
-      '<select data-f="kind"><option value="희망">희망 (이 근무였으면)</option><option value="금지">금지 (이 근무는 빼 주세요)</option></select></div>' +
-      '<div class="row"><div class="chips" data-f="code">' + CODES.map(c => '<label><input type="checkbox" value="' + c + '">' + (c === '휴' ? '휴무' : c) + '</label>').join('') + '</div></div>' +
-      '<div class="row"><div class="chips" data-f="rank">' + [1, 2, 3].map(r => '<label' + (r === 3 ? ' class="on"' : '') + '><input type="radio" name="' + id + '" value="' + r + '"' + (r === 3 ? ' checked' : '') + '>' + r + '순위</label>').join('') + '</div></div>' +
-      '<div class="row"><input type="text" data-f="note" maxlength="100" placeholder="사유 (선택)"><button type="button" class="del">삭제</button></div>' +
-      '<div class="hint"></div>';
-    $('#items').appendChild(el);
+  // ---------- 1·2순위: 달력에서 날짜 고르기(누르기·끌기) → 희망/불희망 → 무엇을 → [넣기] ----------
+  const MAX_ITEMS = 40;
+  let ENTRIES = [], eseq = 0;                       // [{id, r, days:[..], kind, code, note}]
+  const SEL = { 1: new Set(), 2: new Set() }, KIND = { 1: '희망', 2: '희망' }, PICK = { 1: '', 2: '' };
+  const daysText = ds => {   // [3,4,5,9] → "3~5, 9일"
+    const out = []; let a = null, b = null;
+    ds.slice().sort((x, y) => x - y).forEach(d => { if (a !== null && d === b + 1) b = d; else { if (a !== null) out.push(a === b ? a : a + '~' + b); a = b = d; } });
+    if (a !== null) out.push(a === b ? a : a + '~' + b);
+    return out.join(', ') + '일';
+  };
+  const itemCount = () => ENTRIES.reduce((s, e) => s + e.days.length, 0) + ($('#free').value.trim() ? 1 : 0);
+  function rankCard(r) {
+    return '<div class="card rk" data-r="' + r + '"><h2><span class="rb">' + r + '순위</span> <span class="note">' + (r === 1 ? '꼭 필요함 (가장 먼저 지킴)' : '되면 좋음') + '</span></h2>' +
+      '<div class="step">① 날짜 <span class="note" style="font-weight:400">누르면 하루, 손가락으로 끌면 여러 날</span></div>' +
+      '<div class="cal" data-r="' + r + '"></div><div class="note seltxt" style="margin-top:4px"></div>' +
+      '<div class="step">② 희망 / 불희망</div><div class="chips" data-f="kind"><label data-v="희망" class="on">희망 (이 날 이것)</label><label data-v="금지">불희망 (이 날 이것은 빼 주세요)</label></div>' +
+      '<div class="step">③ 무엇을</div><div class="chips" data-f="code">' + WCODES.map(([c, n]) => '<label data-v="' + c + '">' + n + '</label>').join('') + '</div>' +
+      '<input type="text" data-f="note" maxlength="100" placeholder="사유 (선택)" style="margin-top:10px">' +
+      '<div class="hint"></div><button type="button" class="addbtn">+ ' + r + '순위에 넣기</button><div class="err" data-f="err"></div>' +
+      '<div class="ents"></div></div>';
   }
-  $('#items').addEventListener('change', e => {
-    const chips = e.target.closest('.chips');
-    if (chips) chips.querySelectorAll('label').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
-    if (typeof itemHints === 'function') itemHints();
+  $('#ranks').innerHTML = rankCard(1) + rankCard(2);
+  const card = r => $('#ranks .rk[data-r="' + r + '"]');
+  const lead = new Date(Y, M - 1, 1).getDay();
+  function drawCal(r) {
+    const mine = {};
+    ENTRIES.forEach(e => e.days.forEach(d => { (mine[d] = mine[d] || []).push(e); }));
+    let h = WD.map((w, i) => '<div class="wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') + '">' + w + '</div>').join('') + '<div></div>'.repeat(lead);
+    for (let d = 1; d <= nDays; d++) {
+      const w = (lead + d - 1) % 7, ms = mine[d] || [], ov = othersOff(d).length;
+      h += '<div class="d' + (w === 0 ? ' sun' : w === 6 ? ' sat' : '') + (SEL[r].has(d) ? ' sel' : '') + (ms.length ? ' has' : '') + '" data-d="' + d + '"><b>' + d + '</b>' +
+        ms.slice(0, 2).map(e => '<span class="mk r' + e.r + '">' + (e.kind === '금지' ? '✕' : '') + esc(SHORT[e.code] || e.code) + '</span>').join('') +
+        (ov ? '<span class="ov" title="이미 휴무·휴가 희망 ' + ov + '명">휴' + ov + '</span>' : '') + '</div>';
+    }
+    card(r).querySelector('.cal').innerHTML = h;
+    const n = SEL[r].size;
+    card(r).querySelector('.seltxt').innerHTML = n ? '고른 날: <b>' + daysText(Array.from(SEL[r])) + '</b> (' + n + '일) <a href="#" data-clear="' + r + '">지우기</a>' : '<span style="color:#b26a00">휴N</span> = 같은 직군에서 그날 이미 휴무·휴가 희망을 낸 사람 수';
+    hint(r);
+  }
+  function drawEnts(r) {
+    card(r).querySelector('.ents').innerHTML = ENTRIES.filter(e => e.r === r).map(e =>
+      '<div class="ent"><span><b>' + daysText(e.days) + '</b> · ' + (e.kind === '금지' ? '<b style="color:#c62828">불희망</b> ' : '희망 ') + esc(NAME[e.code] || e.code) +
+      (e.note ? ' <span class="note">(' + esc(e.note) + ')</span>' : '') + '</span><button type="button" class="del" data-del="' + e.id + '">삭제</button></div>').join('');
+  }
+  function hint(r) {
+    const box = card(r).querySelector('.hint');
+    const l = KIND[r] === '희망' && OFFSET.indexOf(PICK[r]) >= 0 ? Array.from(SEL[r]).sort((a, b) => a - b).map(d => ({ d, l: othersOff(d) })).filter(x => x.l.length) : [];
+    box.innerHTML = l.length ? l.map(x => '⚠ ' + M + '/' + x.d + ' 이미 휴무·휴가 희망 <b>' + x.l.length + '명</b>: ' + esc(whoText(x.l))).join('<br>') + '<br><span class="note">다른 날로 옮길 수 있으면 옮겨 주세요. 그래도 꼭 필요하면 사유를 적어 주세요.</span>' : '';
+    box.className = 'hint' + (l.length ? (l.some(x => x.l.length >= 2 || x.l.some(y => y.rank === 1)) ? ' hot' : ' on') : '');
+  }
+  function drawAll() { [1, 2].forEach(r => { drawCal(r); drawEnts(r); }); }
+  // 달력: 누르면 하루 켜고 끄기, 끌면 처음 칸부터 지금 칸까지 같은 쪽(켜기/끄기)으로
+  let drag = null;
+  const dayAt = (x, y) => { const el = document.elementFromPoint(x, y); const c = el && el.closest('.cal .d'); return c ? +c.dataset.d : 0; };
+  $('#ranks').addEventListener('pointerdown', e => {
+    const c = e.target.closest('.cal .d'); if (!c) return;
+    const r = +c.closest('.cal').dataset.r, d = +c.dataset.d;
+    e.preventDefault();
+    drag = { r, from: d, on: !SEL[r].has(d), base: new Set(SEL[r]) };
+    SEL[r] = new Set(drag.base); if (drag.on) SEL[r].add(d); else SEL[r].delete(d);
+    drawCal(r);
   });
-  $('#items').addEventListener('click', e => {
-    if (e.target.classList.contains('del')) {
-      if ($('#items').children.length > 1) e.target.closest('.item').remove();
+  window.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const d = dayAt(e.clientX, e.clientY); if (!d) return;
+    const s = new Set(drag.base), a = Math.min(drag.from, d), b = Math.max(drag.from, d);
+    for (let x = a; x <= b; x++) { if (drag.on) s.add(x); else s.delete(x); }
+    if (s.size !== SEL[drag.r].size || Array.from(s).some(x => !SEL[drag.r].has(x))) { SEL[drag.r] = s; drawCal(drag.r); }
+  });
+  ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, () => { drag = null; }));
+  $('#ranks').addEventListener('click', e => {
+    const rk = e.target.closest('.rk'); if (!rk) return;
+    const r = +rk.dataset.r;
+    const clr = e.target.closest('[data-clear]');
+    if (clr) { e.preventDefault(); SEL[r].clear(); drawCal(r); return; }
+    const chip = e.target.closest('.chips label');
+    if (chip) {
+      const f = chip.parentNode.dataset.f;
+      if (f === 'kind') KIND[r] = chip.dataset.v; else PICK[r] = PICK[r] === chip.dataset.v ? '' : chip.dataset.v;
+      chip.parentNode.querySelectorAll('label').forEach(l => l.classList.toggle('on', l.dataset.v === (f === 'kind' ? KIND[r] : PICK[r])));
+      hint(r); return;
+    }
+    const del = e.target.closest('[data-del]');
+    if (del) { ENTRIES = ENTRIES.filter(x => x.id !== del.dataset.del); drawAll(); return; }
+    if (e.target.closest('.addbtn')) {
+      const err = rk.querySelector('[data-f=err]'); err.textContent = '';
+      const days = Array.from(SEL[r]).sort((a, b) => a - b);
+      if (!days.length) { err.textContent = '① 달력에서 날짜를 먼저 골라 주세요.'; return; }
+      if (!PICK[r]) { err.textContent = '③ 무엇을(정기휴가·휴무·D 등) 하나 골라 주세요.'; return; }
+      if (itemCount() + days.length > MAX_ITEMS) { err.textContent = '한 번에 ' + MAX_ITEMS + '일까지 낼 수 있습니다. 날짜를 줄여 주세요.'; return; }
+      const note = rk.querySelector('[data-f=note]').value.trim();
+      ENTRIES.push({ id: 'e' + (eseq++), r, days, kind: KIND[r], code: PICK[r], note });
+      SEL[r].clear(); PICK[r] = ''; rk.querySelector('[data-f=note]').value = '';
+      rk.querySelectorAll('[data-f=code] label').forEach(l => l.classList.remove('on'));
+      drawAll();
     }
   });
-  $('#add').onclick = addItem;
-  addItem();
+  function resetForm() {
+    ENTRIES = []; [1, 2].forEach(r => { SEL[r].clear(); PICK[r] = ''; KIND[r] = '희망'; });
+    $('#ranks').innerHTML = rankCard(1) + rankCard(2); $('#free').value = ''; $('#memo').value = '';
+    drawAll();
+  }
   // 신청 폼은 열려 있는지(명단 공개됨 + 마감 전) 확인한 뒤에 보임
 
   // ---------- 마감 ----------
@@ -389,6 +482,8 @@
       } else { box.innerHTML = '⏰ 신청 받는 중 <span class="note">(마감 일시는 담당자가 정합니다)</span>'; box.className = 'dl'; }
       $('#form').classList.remove('hidden');
       $('#vtabs [data-v=form]').classList.remove('hidden');
+      // 현황이 먼저 열려 [모두의 원티드]로 시작했으면, 사용자가 탭을 누르기 전까지는 신청하기로
+      if (view === 'board' && !userView && location.hash !== '#board') setView('form');
     } else {
       box.innerHTML = row ? '🔒 <b>' + label + ' 원티드 신청이 마감되었습니다</b>' + (DL ? ' <span class="note">(' + dlText(DL) + ')</span>' : '') +
         '<br><span class="note">신청은 닫혔고, 아래에서 모두의 원티드만 볼 수 있습니다. 바꿀 게 있으면 담당자에게 직접 말해 주세요.</span>'
@@ -465,10 +560,11 @@
     window.scrollTo(0, 0);
   }
   window.AFCH_SETVIEW = setView;
-  $('#vtabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b && b.dataset.v !== view) setView(b.dataset.v); });
+  let userView = false;
+  $('#vtabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) userView = true; if (b && b.dataset.v !== view) setView(b.dataset.v); });
   $('#seeBoard').onclick = () => setView('board');
   const typeOf = n => { const x = NAMES.find(p => p.name === n); return x ? (x.type || '') : ''; };
-  const isOff = r => r.kind === '희망' && /휴/.test(r.code);
+  const isOff = r => r.kind === '희망' && String(r.code || '').split(',').some(c => OFFSET.indexOf(c.trim()) >= 0);
   const myName = () => picking ? ($('#pick').value === OTHER ? $('#name').value.trim() : $('#pick').value) : $('#name').value.trim();
   /** 이 날 나와 같은 직군에서 이미 휴무 희망을 낸 사람들 (나 빼고) */
   function othersOff(day) {
@@ -477,17 +573,9 @@
       .sort((a, b) => a.rank - b.rank);
   }
   const whoText = l => l.map(r => r.name + '(' + r.rank + '순위' + (r.note ? '·' + r.note : '') + ')').join(', ');
-  function itemHints() {
-    $('#items').querySelectorAll('.item').forEach(el => {
-      const box = el.querySelector('.hint'); if (!box) return;
-      const day = Number(el.querySelector('[data-f=day]').value);
-      const kind = el.querySelector('[data-f=kind]').value;
-      const off = Array.from(el.querySelectorAll('[data-f=code] input:checked')).some(x => x.value === '휴');
-      const l = day && kind === '희망' && off ? othersOff(day) : [];
-      box.innerHTML = l.length ? '⚠ ' + M + '/' + day + '에 이미 휴무 희망 <b>' + l.length + '명</b>: ' + esc(whoText(l)) + '<br><span class="note">다른 날로 옮길 수 있으면 옮겨 주세요. 그래도 꼭 필요하면 순위·사유를 적어 주세요.</span>' : '';
-      box.className = 'hint' + (l.length ? (l.length >= 2 || l.some(r => r.rank === 1) ? ' hot' : ' on') : '');
-    });
-  }
+  // 이름을 바꾸거나 현황을 새로 받으면 달력의 "휴N" 표시·경고를 다시 그림
+  function itemHints() { drawAll(); }
+  itemHints();
   async function loadBoard() {
     try {
       if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
@@ -500,7 +588,7 @@
         const last = {};
         list.filter(x => x.month === m).forEach(x => { const k = String(x.name).trim().toLowerCase(); if (!last[k] || last[k].at < x.at) last[k] = x; });
         BOARD = [];
-        Object.values(last).forEach(x => (x.items || []).forEach(i => BOARD.push({ name: String(x.name).trim(), day: +i.day, kind: i.kind || '희망', code: i.code || '', rank: +i.rank || 3, note: i.note || '', memo: x.memo || '', at: x.at })));
+        Object.values(last).forEach(x => (x.items || []).filter(i => /^\d{1,2}$/.test(String(i.day))).forEach(i => BOARD.push({ name: String(x.name).trim(), day: +i.day, kind: i.kind || '희망', code: i.code || '', rank: +i.rank || 3, note: i.note || '', memo: x.memo || '', at: x.at })));
       }
       $('#board').classList.remove('hidden');
       $('#vtabs').classList.remove('hidden');
@@ -532,9 +620,9 @@
       const hot = ov.some(t => off[t] >= (WARN[t] || 3) || (top[t] || 0) >= 2);
       const w = new Date(Y, M - 1, d).getDay();
       h += '<div class="bd-day' + (ov.length ? (hot ? ' hot' : ' ovl') : '') + '"><div class="bd-date' + (w === 0 || w === 6 ? ' hol' : '') + '">' + M + '/' + d + ' <small>(' + WD[w] + ')' +
-        (ov.length ? '<br><span class="' + (hot ? 'bd-warn' : 'bd-ovl') + '">⚠ ' + ov.map(t => (t === '?' ? '' : t + ' ') + '휴무 ' + off[t] + '명 겹침' + ((top[t] || 0) >= 2 ? ' (1순위 ' + top[t] + ')' : '')).join(', ') + '</span>' : '') + '</small></div><div style="flex:1">' +
+        (ov.length ? '<br><span class="' + (hot ? 'bd-warn' : 'bd-ovl') + '">⚠ ' + ov.map(t => (t === '?' ? '' : t + ' ') + '휴무·휴가 ' + off[t] + '명 겹침' + ((top[t] || 0) >= 2 ? ' (1순위 ' + top[t] + ')' : '')).join(', ') + '</span>' : '') + '</small></div><div style="flex:1">' +
         list.map(r => '<div style="margin:2px 0"><span class="bd-chip r' + r.rank + (r.kind === '금지' ? ' no' : '') + (r.name === me ? ' me' : '') + '">' +
-          esc(r.name) + ' · ' + (r.kind === '금지' ? '금지 ' : '') + esc(r.code.replace(/휴/g, '휴무')) + ' · ' + r.rank + '순위</span>' +
+          esc(r.name) + ' · ' + (r.kind === '금지' ? '불희망 ' : '') + esc(codeName(r.code)) + ' · ' + r.rank + '순위</span>' +
           (r.note ? ' <span class="note">' + esc(r.note) + '</span>' : '') + '</div>').join('') + '</div></div>';
     });
     const memos = []; const seen = {};
@@ -555,19 +643,16 @@
     const pv = picking ? $('#pick').value : OTHER;
     const name = pv === OTHER ? $('#name').value.trim() : pv;
     if (!name) errs.push(picking ? '이름을 골라 주세요.' : '이름을 적어 주세요.');
-    const items = [];
-    $('#items').querySelectorAll('.item').forEach((el, i) => {
-      const day = Number(el.querySelector('[data-f=day]').value);
-      const kind = el.querySelector('[data-f=kind]').value;
-      const codes = Array.from(el.querySelectorAll('[data-f=code] input:checked')).map(x => x.value);
-      const rk = el.querySelector('[data-f=rank] input:checked');
-      const note = el.querySelector('[data-f=note]').value.trim();
-      if (!day && !codes.length && !note) return;   // 빈 칸은 무시
-      if (!day) errs.push((i + 1) + '번째: 날짜를 골라 주세요.');
-      if (!codes.length) errs.push((i + 1) + '번째: 근무(휴무·D·E·N)를 하나 이상 골라 주세요.');
-      items.push({ day, kind, code: codes.join(','), rank: rk ? Number(rk.value) : 3, note });
-    });
-    if (!items.length && !errs.length) errs.push('날짜를 하나 이상 넣어 주세요.');
+    const items = [], seen = {};
+    [1, 2].forEach(r => { if (SEL[r].size) errs.push(r + '순위 달력에 고른 날(' + daysText(Array.from(SEL[r])) + ')이 아직 안 들어갔습니다. [+ ' + r + '순위에 넣기]를 눌러 주세요.'); });
+    ENTRIES.forEach(e => e.days.forEach(d => {
+      const k = d + '|' + e.kind + '|' + e.code; if (seen[k]) return; seen[k] = 1;
+      items.push({ day: d, kind: e.kind, code: e.code, rank: e.r, note: e.note });
+    }));
+    const free = $('#free').value.trim();
+    if (free) items.push({ day: '', kind: '글', code: '', rank: 3, note: free });   // 3순위 자유 글 (담당자가 읽음)
+    if (!items.length && !errs.length) errs.push('1순위·2순위 달력에서 날짜를 넣거나, 3순위에 적어 주세요.');
+    if (items.length > MAX_ITEMS) errs.push('한 번에 ' + MAX_ITEMS + '일까지 낼 수 있습니다.');
     return { errs, name, items, memo: $('#memo').value.trim() };
   }
 
@@ -593,7 +678,7 @@
     const c = collect();
     if (c.errs.length) { $('#err').textContent = c.errs.join('\n'); return; }
     // 다른 사람 휴무 희망과 겹치는 날이 있으면 한 번 더 확인
-    const clash = c.items.filter(i => i.kind === '희망' && /휴/.test(i.code)).map(i => ({ day: i.day, l: othersOff(i.day) })).filter(x => x.l.length);
+    const clash = c.items.filter(i => i.kind === '희망' && OFFSET.indexOf(i.code) >= 0).map(i => ({ day: i.day, l: othersOff(i.day) })).filter(x => x.l.length);
     if (clash.length && !confirm('다른 사람과 휴무 희망이 겹치는 날이 있습니다.\n\n' +
       clash.map(x => M + '/' + x.day + ': ' + whoText(x.l)).join('\n') +
       '\n\n겹치면 모두 들어주기 어려울 수 있습니다. 그래도 보낼까요?\n(취소를 누르면 날짜를 고칠 수 있습니다)')) return;
@@ -601,7 +686,8 @@
     try {
       await submit({ month: m, name: c.name, items: c.items, memo: c.memo || null });
       $('#form').classList.add('hidden');
-      $('#okText').textContent = c.name + ' · ' + label + ' 원티드 ' + c.items.length + '건을 보냈습니다. 고칠 게 있으면 다시 내 주세요.';
+      const nd = c.items.filter(i => i.kind !== '글').length, nf = c.items.length - nd;
+      $('#okText').textContent = c.name + ' · ' + label + ' 원티드 ' + (nd ? nd + '일' : '') + (nd && nf ? ' + ' : '') + (nf ? '3순위 글' : '') + '을 보냈습니다. 고칠 게 있으면 다시 내 주세요 (마지막에 낸 것만 봅니다).';
       $('#ok').classList.remove('hidden');
       window.scrollTo(0, 0);
       loadBoard();
@@ -616,7 +702,7 @@
     } finally { btn.disabled = false; btn.textContent = '원티드 보내기'; }
   });
   $('#again').onclick = () => {
-    $('#items').innerHTML = ''; addItem(); $('#memo').value = '';
+    resetForm();
     $('#ok').classList.add('hidden'); $('#form').classList.remove('hidden');
   };
 })();
