@@ -431,10 +431,6 @@
   const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
   let sbc = null;
   const SB = () => sbc || (sbc = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } }));
-  // 관리자 화면에 "신청 화면 N명"으로 보이게 접속만 알림 (이름·내용은 안 보냄)
-  if (LIVE) setTimeout(() => {
-    try { const ch = SB().channel('afch-wish', { config: { presence: { key: Math.random().toString(36).slice(2, 10) } } }); ch.subscribe(s => { if (s === 'SUBSCRIBED') ch.track({ t: Date.now() }).catch(() => {}); }); } catch (e) { /* 없어도 됨 */ }
-  }, 1500);
   const isOpenRow = r => !!r && (!r.deadline || Date.now() < new Date(r.deadline).getTime());
   /** 공개된 달 목록 [{month, deadline}] (최근 달 먼저) */
   async function monthRows() {
@@ -735,8 +731,10 @@
   }
   $('#bdTabs').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { bdTab = b.dataset.t; drawBoard(); } });
   $('#bdReload').onclick = loadBoard;
-  $('#pick').addEventListener('change', () => { drawBoard(); itemHints(); if (window.AFCH_ROSTER) window.AFCH_ROSTER.setMe(myName()); });
+  $('#pick').addEventListener('change', () => { drawBoard(); itemHints(); if (window.AFCH_ROSTER) window.AFCH_ROSTER.setMe(myName()); window.dispatchEvent(new Event('afch-who')); });
   $('#name').addEventListener('input', itemHints);
+  $('#name').addEventListener('change', () => window.dispatchEvent(new Event('afch-who')));
+  window.AFCH_WHO = () => { try { return myName(); } catch (e) { return ''; } };   // 💬 채팅·접속자 표시에서 씀
   loadBoard();
 
   function collect() {
@@ -806,6 +804,194 @@
     resetForm();
     $('#ok').classList.add('hidden'); $('#form').classList.remove('hidden');
   };
+})();
+</script>
+<style>
+  #who { margin: -4px 0 12px; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  #who .wp { border-radius: 12px; padding: 1px 8px; background: #fff; border: 1px solid var(--line); color: var(--ink); white-space: nowrap; }
+  #who .wp.adm { border-color: var(--accent); color: var(--accent-d); font-weight: 700; }
+  #who .wp.me { background: var(--soft); font-weight: 700; }
+  #who .wp.anon { color: var(--muted); }
+  #chatBtn { position: fixed; right: 14px; bottom: 16px; z-index: 30; border-radius: 24px; padding: 10px 16px; background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; box-shadow: 0 4px 14px rgba(224,69,123,.35); }
+  #chatBtn .nb { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: #fff; color: var(--accent-d); font-size: 12px; }
+  #chatBox { position: fixed; right: 10px; bottom: 10px; z-index: 31; width: min(420px, calc(100vw - 20px)); height: min(560px, calc(100vh - 80px)); display: flex; flex-direction: column;
+    background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
+  #chatBox .ch-h { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  #chatBox .ch-h b { flex: 1; }
+  #chatList { flex: 1; overflow: auto; padding: 8px 10px; background: #fffafc; -webkit-overflow-scrolling: touch; }
+  .cm { margin: 6px 0; max-width: 86%; }
+  .cm .cn { font-size: 12px; color: var(--muted); }
+  .cm .cn b { color: var(--ink); }
+  .cm .ct { display: inline-block; padding: 6px 10px; border-radius: 12px; background: #fff; border: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  .cm.mine { margin-left: auto; text-align: right; }
+  .cm.mine .ct { background: var(--soft); border-color: #f5b6cd; text-align: left; }
+  .cm.adm .ct { border-color: var(--accent); }
+  .cm.adm .cn b { color: var(--accent-d); }
+  .ch-day { text-align: center; font-size: 11px; color: var(--muted); margin: 10px 0 4px; }
+  #chatBox .ch-f { padding: 8px 10px; border-top: 1px solid var(--line); }
+  #chatBox .ch-f .row { margin: 0; flex-wrap: nowrap; }
+  #chatBox textarea { min-height: 40px; height: 40px; }
+</style>
+<script>
+// 💬 같이 이야기하기 + 지금 접속한 사람 (구글 시트처럼). 로그인 없음 — 이름은 위에서 고른 것(안 골랐으면 "아직 안 고름")
+// 글: roster_wish_chat (최근 45일, 담당자가 숨기거나 지울 수 있음). 실시간: Supabase Realtime 'afch-wish' (접속 표시 + 새 글 알림)
+(function () {
+  'use strict';
+  const CFG = window.APP_CONFIG || {};
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+  const SEEN = 'afch-wish:chatSeen', CNAME = 'afch-wish:chatName';
+  const st = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) { return ''; } };
+  const myId = Math.random().toString(36).slice(2, 10);
+  const who = () => String((window.AFCH_WHO && window.AFCH_WHO()) || st('afch-wish:me') || st(CNAME) || '').trim();
+  let sb = null, ch = null, bc = null, msgs = [], others = {}, open = false, loaded = false, lastSend = 0;
+
+  // ---- 화면
+  const whoBox = document.createElement('div'); whoBox.id = 'who'; whoBox.className = 'hidden';
+  const vt = $('#vtabs'); vt.parentNode.insertBefore(whoBox, vt.nextSibling);
+  const btn = document.createElement('button'); btn.type = 'button'; btn.id = 'chatBtn'; btn.innerHTML = '💬 이야기';
+  document.body.appendChild(btn);
+  const box = document.createElement('div'); box.id = 'chatBox'; box.className = 'hidden';
+  box.innerHTML = '<div class="ch-h"><b>💬 같이 이야기하기</b><span class="note" id="chOn"></span><button type="button" id="chX" style="padding:4px 10px">✕</button></div>' +
+    '<div id="chatList"><p class="note">불러오는 중…</p></div>' +
+    '<div class="ch-f"><div id="chNameRow" class="hidden" style="margin-bottom:6px"><input type="text" id="chName" maxlength="20" placeholder="내 이름 (위 신청하기에서 고르면 자동)"></div>' +
+    '<div class="row"><textarea id="chText" maxlength="300" placeholder="예: 15일 휴무 저랑 바꾸실 분?"></textarea><button type="button" id="chSend" style="flex:0 0 auto;font-weight:700;color:var(--accent-d);border-color:var(--accent)">보내기</button></div>' +
+    '<div class="note" id="chOut" style="margin-top:4px">누구나 볼 수 있습니다. 이름은 각자 고른 것이라 본인 확인은 안 됩니다. 담당자가 글을 숨길 수 있어요.</div></div>';
+  document.body.appendChild(box);
+
+  const when = at => { const d = new Date(at); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); };
+  const dayOf = at => { const d = new Date(at); return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; };
+  function drawList() {
+    const me = who(), list = $('#chatList');
+    if (!msgs.length) { list.innerHTML = '<p class="note" style="text-align:center;margin-top:30px">아직 이야기가 없습니다. 먼저 말을 걸어 보세요!</p>'; return; }
+    let h = '', day = '';
+    msgs.forEach(m => {
+      const dd = dayOf(m.at); if (dd !== day) { day = dd; h += '<div class="ch-day">' + dd + '</div>'; }
+      const adm = /담당자/.test(m.name), mine = !!me && m.name === me;
+      h += '<div class="cm' + (mine ? ' mine' : '') + (adm ? ' adm' : '') + '"><div class="cn">' + (mine ? '' : '<b>' + esc(m.name) + '</b> ') + when(m.at) + '</div><div class="ct">' + esc(m.text) + '</div></div>';
+    });
+    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    list.innerHTML = h;
+    if (atEnd || !list.dataset.drawn) list.scrollTop = list.scrollHeight;
+    list.dataset.drawn = '1';
+  }
+  function drawBtn() {
+    const seen = +st(SEEN) || 0, me = who();
+    const n = open ? 0 : msgs.filter(m => m.id > seen && m.name !== me).length;
+    btn.innerHTML = '💬 이야기' + (n ? '<span class="nb">' + n + '</span>' : '');
+  }
+  function drawWho() {
+    const me = who(), list = Object.values(others);
+    const adm = list.filter(o => o.admin).length, named = {}, anon = list.filter(o => !o.admin && !o.n).length + (me ? 0 : 1);
+    list.filter(o => !o.admin && o.n).forEach(o => { named[o.n] = 1; });
+    if (me) named[me] = 1;
+    const total = list.length + 1;
+    whoBox.innerHTML = '🟢 지금 ' + total + '명' +
+      (adm ? '<span class="wp adm">담당자' + (adm > 1 ? ' ' + adm : '') + '</span>' : '') +
+      Object.keys(named).sort().map(n => '<span class="wp' + (n === me ? ' me' : '') + '">' + esc(n) + (n === me ? ' (나)' : '') + '</span>').join('') +
+      (anon ? '<span class="wp anon">아직 안 고름' + (anon > 1 ? ' ' + anon : '') + '</span>' : '');
+    whoBox.classList.remove('hidden');
+    $('#chOn').textContent = '접속 ' + total + '명';
+  }
+  function markSeen() { if (msgs.length) st(SEEN, String(msgs[msgs.length - 1].id)); drawBtn(); }
+  function add(m) {
+    if (!m || msgs.some(x => x.id === m.id)) return;
+    msgs.push(m); msgs.sort((a, b) => a.id - b.id); if (msgs.length > 200) msgs = msgs.slice(-200);
+    if (open) { drawList(); markSeen(); } else drawBtn();
+  }
+
+  // ---- 저장소
+  function localList() { try { return JSON.parse(localStorage.getItem('afch-roster:wishchat')) || []; } catch (e) { return []; } }
+  async function load() {
+    if (LIVE) {
+      const { data, error } = await sb.from('roster_wish_chat').select('id,at,name,text').order('id', { ascending: false }).limit(100);
+      if (error) throw error;
+      msgs = (data || []).reverse();
+    } else msgs = localList().filter(m => !m.hidden).slice(-100);
+    loaded = true;
+  }
+  async function send() {
+    const text = $('#chText').value.trim(); let name = who();
+    if (!name) { name = $('#chName').value.trim(); if (name) st(CNAME, name); }
+    if (!name) { $('#chNameRow').classList.remove('hidden'); $('#chName').focus(); $('#chOut').textContent = '이름을 먼저 적어 주세요 (위 신청하기에서 이름을 고르면 자동으로 들어갑니다).'; return; }
+    if (/담당자/.test(name)) { $('#chOut').textContent = '"담당자"라는 이름은 쓸 수 없습니다.'; return; }
+    if (!text) return;
+    if (Date.now() - lastSend < 3000) { $('#chOut').textContent = '조금 천천히 보내 주세요.'; return; }
+    const b = $('#chSend'); b.disabled = true;
+    try {
+      let row;
+      if (LIVE) {
+        const { data, error } = await sb.from('roster_wish_chat').insert({ name, text }).select('id,at,name,text').single();
+        if (error) throw error; row = data;
+        if (ch) ch.send({ type: 'broadcast', event: 'chat', payload: row }).catch(() => {});
+      } else {
+        const l = localList(); row = { id: Date.now(), at: new Date().toISOString(), name, text, hidden: false }; l.push(row);
+        localStorage.setItem('afch-roster:wishchat', JSON.stringify(l.slice(-300)));
+        if (bc) bc.postMessage({ k: 'chat', m: row });
+      }
+      lastSend = Date.now(); $('#chText').value = ''; $('#chNameRow').classList.add('hidden');
+      $('#chOut').textContent = '누구나 볼 수 있습니다. 이름은 각자 고른 것이라 본인 확인은 안 됩니다. 담당자가 글을 숨길 수 있어요.';
+      add(row); retrack();
+    } catch (e) {
+      $('#chOut').textContent = /relation|does not exist|schema cache/i.test(e.message || '') ? '채팅이 아직 준비되지 않았습니다 (담당자에게 알려 주세요).' : '보내지 못했습니다: ' + (e.message || e);
+    } finally { b.disabled = false; }
+  }
+
+  // ---- 실시간 (접속 표시 + 새 글)
+  function meta() { return { n: who(), t: Date.now(), id: myId }; }
+  let rt = null;
+  function retrack() { clearTimeout(rt); rt = setTimeout(() => { if (ch) ch.track(meta()).catch(() => {}); if (bc) bc.postMessage({ k: 'here', m: meta() }); drawWho(); }, 200); }
+  function connect() {
+    if (LIVE) {
+      sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false, storageKey: 'afch-wish-chat' } });
+      ch = sb.channel('afch-wish', { config: { presence: { key: myId } } });
+      ch.on('presence', { event: 'sync' }, () => {
+        const s = ch.presenceState(), o = {};
+        Object.keys(s).forEach(k => { if (k !== myId && s[k][0]) o[k] = s[k][0]; });
+        others = o; drawWho();
+      });
+      ch.on('broadcast', { event: 'chat' }, ({ payload }) => add(payload));
+      ch.on('broadcast', { event: 'chatHide' }, ({ payload }) => { msgs = msgs.filter(m => m.id !== (payload && payload.id)); if (open) drawList(); drawBtn(); });
+      ch.subscribe(s => { if (s === 'SUBSCRIBED') ch.track(meta()).catch(() => {}); });
+    } else if (window.BroadcastChannel) {   // 시험 모드: 같은 PC의 탭끼리
+      bc = new BroadcastChannel('afch-wish');
+      bc.onmessage = e => {
+        const d = e.data || {};
+        if (d.k === 'here' && d.m && d.m.id !== myId) { others[d.m.id] = d.m; drawWho(); }
+        else if (d.k === 'hello') bc.postMessage({ k: 'here', m: meta() });
+        else if (d.k === 'bye') { delete others[d.id]; drawWho(); }
+        else if (d.k === 'chat') add(d.m);
+        else if (d.k === 'hide') { msgs = msgs.filter(m => m.id !== d.id); if (open) drawList(); drawBtn(); }
+      };
+      bc.postMessage({ k: 'hello' }); bc.postMessage({ k: 'here', m: meta() });
+      setInterval(() => { bc.postMessage({ k: 'here', m: meta() }); const now = Date.now(); Object.keys(others).forEach(k => { if (now - others[k].t > 30000) delete others[k]; }); drawWho(); }, 10000);
+      window.addEventListener('pagehide', () => bc.postMessage({ k: 'bye', id: myId }));
+    }
+    drawWho();
+  }
+
+  // ---- 열고 닫기
+  async function show() {
+    open = true; box.classList.remove('hidden'); btn.classList.add('hidden');
+    if (!who()) $('#chNameRow').classList.remove('hidden'); else $('#chNameRow').classList.add('hidden');
+    try { await load(); drawList(); markSeen(); } catch (e) {
+      $('#chatList').innerHTML = '<p class="note">' + (/relation|does not exist|schema cache/i.test(e.message || '') ? '채팅이 아직 준비되지 않았습니다.' : '불러오지 못했습니다: ' + esc(e.message || e)) + '</p>';
+    }
+  }
+  function hide() { open = false; box.classList.add('hidden'); btn.classList.remove('hidden'); markSeen(); }
+  btn.onclick = show;
+  $('#chX').onclick = hide;
+  $('#chSend').onclick = send;
+  $('#chText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  window.addEventListener('afch-who', retrack);
+  document.addEventListener('change', e => { if (e.target && e.target.id === 'rsMe') retrack(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && loaded) load().then(() => { if (open) drawList(); drawBtn(); }).catch(() => {}); });
+
+  setTimeout(() => {
+    try { connect(); } catch (e) { /* 실시간 없이도 채팅은 됨 */ }
+    load().then(drawBtn).catch(() => {});
+  }, 800);
 })();
 </script>
 </body>

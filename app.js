@@ -78,6 +78,11 @@
         async msgs() { const { data, error } = await sb.from('roster_wish_msg').select('*').order('id', { ascending: false }).limit(200); if (error) throw error; return data; },
         async msgDone(id, by, v) { const { error } = await sb.from('roster_wish_msg').update({ done: v, done_by: v ? by : null }).eq('id', id); if (error) throw error; },
         async msgDelete(id) { const { error } = await sb.from('roster_wish_msg').delete().eq('id', id); if (error) throw error; },
+        // 신청 화면 💬 채팅 (wish_chat.sql)
+        async chats() { const { data, error } = await sb.from('roster_wish_chat').select('*').order('id', { ascending: false }).limit(150); if (error) throw error; return data.reverse(); },
+        async chatSend(name, text) { const { data, error } = await sb.from('roster_wish_chat').insert({ name, text }).select('id,at,name,text').single(); if (error) throw error; return data; },
+        async chatHide(id, by, v) { const { error } = await sb.from('roster_wish_chat').update({ hidden: v, hidden_by: v ? by : null }).eq('id', id); if (error) throw error; },
+        async chatDelete(id) { const { error } = await sb.from('roster_wish_chat').delete().eq('id', id); if (error) throw error; },
         async inboxDone(id, by) { const { error } = await sb.from('roster_wish_inbox').update({ done: true, done_by: by }).eq('id', id); if (error) throw error; },
         async inboxDelete(id) { const { error } = await sb.from('roster_wish_inbox').delete().eq('id', id); if (error) throw error; },
         // 원티드 초기화·되돌리기 (wish_reset.sql)
@@ -164,6 +169,10 @@
       async msgs() { return (get('wishmsg') || []).slice().reverse(); },
       async msgDone(id, by, v) { const l = get('wishmsg') || []; l.forEach(x => { if (x.id === id) { x.done = v; x.done_by = v ? by : null; } }); put('wishmsg', l); },
       async msgDelete(id) { put('wishmsg', (get('wishmsg') || []).filter(x => x.id !== id)); },
+      async chats() { return (get('wishchat') || []).slice(-150); },
+      async chatSend(name, text) { const l = get('wishchat') || [], r = { id: Date.now(), at: new Date().toISOString(), name, text, hidden: false }; l.push(r); put('wishchat', l.slice(-300)); return r; },
+      async chatHide(id, by, v) { const l = get('wishchat') || []; l.forEach(x => { if (x.id === id) { x.hidden = v; x.hidden_by = v ? by : null; } }); put('wishchat', l); },
+      async chatDelete(id) { put('wishchat', (get('wishchat') || []).filter(x => x.id !== id)); },
       async inboxDone(id, by) { const l = get('inbox') || []; l.forEach(x => { if (x.id === id) { x.done = true; x.done_by = by; } }); put('inbox', l); },
       async inboxDelete(id) { put('inbox', (get('inbox') || []).filter(x => x.id !== id)); },
       async inboxDeleteMonth(month) { put('inbox', (get('inbox') || []).filter(x => x.month !== month)); },
@@ -376,6 +385,8 @@
     renderAskBar();
     if (tour.on) placeTour();
     if (pres.me) { presMove(); presDraw(); }
+    if (S.tab === 'wish') S.chatNew = 0;
+    if (typeof chatBadge === 'function') chatBadge();
   }
 
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (!b) return; S.tab = b.dataset.tab; closePicker(); render(); });
@@ -753,6 +764,7 @@
     else if (act === 'wishReset') wishReset();
     else if (act === 'wishText') wishTextRead();
     else if (act === 'msgDone' || act === 'msgDel' || act === 'msgAll') msgAct(act, el.dataset.id, el.dataset.v);
+    else if (/^chat(All|Reload|Send|Hide|Del)$/.test(act)) chatAct(act, el.dataset.id, el.dataset.v);
     else if (act === 'wishUndo') wishUndo(el.dataset.key);
     else if (act === 'wishMiss') wishMiss(Number(el.dataset.i));
     else if (act === 'wishHit') wishHit(Number(el.dataset.i));
@@ -1968,8 +1980,9 @@
     setTimeout(loadInbox, 0);
     if (!S.missLoaded) setTimeout(loadMiss, 0);
     const staffNow = staffAll(), mk = monthKey();
-    if (isAdmin()) setTimeout(loadMsgs, 0);
-    let h = (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' : '') + inboxCard() + '<div class="card"><h2>' + esc(mkLabel(monthKey())) + ' 원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
+    if (isAdmin()) { setTimeout(loadMsgs, 0); setTimeout(loadChat, 0); }
+    let h = (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' +
+      '<details class="card" id="wishChat"' + (S.chatOpen ? ' open' : '') + '><summary style="cursor:pointer"><b>🗨 신청 화면 채팅</b> <span class="note" id="chatSum">불러오는 중…</span></summary><div id="chatBody"></div></details>' : '') + inboxCard() + '<div class="card"><h2>' + esc(mkLabel(monthKey())) + ' 원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
       (prepOn() ? '<p class="note" style="margin:0 0 6px">이 표는 지금 근무표(' + esc(mkLabel(monthKey())) + ')용입니다. ' + esc(mkLabel(nextMk())) + ' 원티드는 위 [받은 원티드]에 쌓이고, [다음 달 준비] ④에서 새 근무표를 시작한 뒤 [안 넣은 것 모두 아래 표에 넣기]로 옮깁니다.</p>' : '') +
       '<p class="note">꼭 들어줘야 하는 휴가·휴무·근무(1·2순위로 확정된 것)는 근무표 칸에 직접 넣고 [원티드 순위]를 고르세요 — 그 칸은 자동 편성이 바꾸지 않습니다.<br>' +
       '여기 표는 "되면 좋은 것"입니다. 희망 = 그날 이 근무였으면, 금지 = 그날 이 근무는 빼 달라. 코드는 D·E·N·휴, 여러 개면 쉼표(예: 휴,N). 순위가 높을수록 더 지킵니다.</p>' +
@@ -2024,6 +2037,53 @@
       else if (act === 'msgDel') { if (!confirm((x.name || '익명') + '의 의견을 지울까요? 되돌릴 수 없습니다.')) return; await store.msgDelete(x.id); }
     } catch (e) { toast('처리하지 못했습니다: ' + e.message); }
     loadMsgs();
+  }
+
+  // ---------- 🗨 신청 화면 채팅 (roster_wish_chat) — 관리자는 "담당자"로 쓰고, 글을 숨기거나 지울 수 있음 ----------
+  async function loadChat() {
+    const box = $('#chatBody'), sum = $('#chatSum'); if (!box) return;
+    let list;
+    try { list = await store.chats(); } catch (e) {
+      sum.textContent = '준비 전'; box.innerHTML = '<p class="note">Supabase SQL Editor에서 <b>wish_chat.sql</b>을 한 번 돌려 주세요. (' + esc(e.message) + ')</p>'; return;
+    }
+    S.chats = list;
+    const today = new Date().toDateString(), nToday = list.filter(x => new Date(x.at).toDateString() === today).length;
+    sum.textContent = '오늘 ' + nToday + '개 · 최근 ' + list.length + '개' + (list.some(x => x.hidden) ? ' (숨긴 글 ' + list.filter(x => x.hidden).length + ')' : '');
+    const when = x => new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const show = S.chatAll ? list : list.slice(-30);
+    box.innerHTML = '<p class="note" style="margin:6px 0">간호사들이 신청 화면 오른쪽 아래 <b>[💬 이야기]</b>로 쓰는 글입니다. 누구나 볼 수 있고, 이름은 각자 고른 것입니다. 이상한 글은 <b>숨기기</b>(바로 모두의 화면에서 사라짐).</p>' +
+      (list.length > 30 && !S.chatAll ? '<div class="bar"><button data-act="chatAll">이전 글도 보기 (' + list.length + '개)</button></div>' : '') +
+      '<div style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fffafc" id="chatScroll">' +
+      (show.length ? show.map(x => '<div style="display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-bottom:1px dashed var(--line);' + (x.hidden ? 'opacity:.45' : '') + '">' +
+        '<span class="note" style="flex:0 0 92px">' + esc(when(x)) + '</span><b style="flex:0 0 auto;' + (/담당자/.test(x.name) ? 'color:var(--accent-d)' : '') + '">' + esc(x.name) + '</b>' +
+        '<span style="flex:1;white-space:pre-wrap;word-break:break-word">' + esc(x.text) + (x.hidden ? ' <span class="note">(숨김' + (x.hidden_by ? ' · ' + esc(String(x.hidden_by).split('@')[0]) : '') + ')</span>' : '') + '</span>' +
+        '<span style="flex:0 0 auto;white-space:nowrap"><button data-act="chatHide" data-id="' + x.id + '" data-v="' + (x.hidden ? 0 : 1) + '">' + (x.hidden ? '다시 보이기' : '숨기기') + '</button> ' +
+        '<button class="danger" data-act="chatDel" data-id="' + x.id + '">삭제</button></span></div>').join('') : '<p class="note">아직 글이 없습니다.</p>') + '</div>' +
+      '<div class="bar" style="margin-top:8px"><input id="chatText" maxlength="300" placeholder="담당자로 한마디 (모두에게 보임)" style="flex:1 1 260px">' +
+      '<button class="primary" data-act="chatSend">담당자로 보내기</button><button data-act="chatReload">새로고침</button></div>';
+    const sc = $('#chatScroll'); if (sc) sc.scrollTop = sc.scrollHeight;
+    const dt = $('#wishChat'); if (dt) dt.ontoggle = () => { S.chatOpen = dt.open; };
+    const t = $('#chatText'); if (t) t.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); chatAct('chatSend'); } };
+  }
+  async function chatAct(act, id, v) {
+    const x = (S.chats || []).find(m => String(m.id) === String(id));
+    try {
+      if (act === 'chatAll') S.chatAll = true;
+      else if (act === 'chatReload') { /* 아래에서 다시 불러옴 */ }
+      else if (act === 'chatSend') {
+        const text = ($('#chatText') && $('#chatText').value || '').trim(); if (!text) return;
+        const name = '담당자' + (presName() ? '(' + presName() + ')' : '');
+        const row = await store.chatSend(name, text);
+        presWish('chat', row);
+      } else if (act === 'chatHide' && x) {
+        await store.chatHide(x.id, S.user, v === '1');
+        if (v === '1') presWish('chatHide', { id: x.id }); else presWish('chat', { id: x.id, at: x.at, name: x.name, text: x.text });
+      } else if (act === 'chatDel' && x) {
+        if (!confirm(x.name + ': "' + String(x.text).slice(0, 40) + '"\n\n이 글을 지울까요? 되돌릴 수 없습니다. (모두에게서 감추기만 하려면 [숨기기])')) return;
+        await store.chatDelete(x.id); presWish('chatHide', { id: x.id });
+      }
+    } catch (e) { toast('처리하지 못했습니다: ' + e.message); }
+    S.chatOpen = true; loadChat();
   }
 
   // ---------- 원티드 미반영 기록 (누적, roster_kv 'wishmiss'). 지금은 기록만 — 자동 편성에는 쓰지 않음 ----------
@@ -3192,7 +3252,9 @@
         const st = w.presenceState();
         pres.wishN = Object.keys(st).filter(k => !(st[k][0] && st[k][0].admin)).length; presDraw();
       });
+      w.on('broadcast', { event: 'chat' }, () => presChatIn());
       w.subscribe(s => { if (s === 'SUBSCRIBED') w.track({ admin: 1 }).catch(() => {}); });
+      pres.wch = w;
     } else if (window.BroadcastChannel) {
       pres.bc = new BroadcastChannel('afch-admin');
       pres.bc.onmessage = e => {
@@ -3203,6 +3265,8 @@
         else if (d.k === 'saved') presSaved(d.p);
       };
       pres.bc.postMessage({ k: 'hello' }); presSend();
+      pres.wbc = new BroadcastChannel('afch-wish');   // 시험 모드 신청 화면 채팅
+      pres.wbc.onmessage = e => { if (e.data && e.data.k === 'chat') presChatIn(); };
       pres.timer = setInterval(() => {   // 30초 넘게 소식 없는 탭은 나간 것으로
         presSend(); const now = Date.now(); let ch = false;
         Object.keys(pres.others).forEach(k => { if (now - pres.others[k].t > 30000) { delete pres.others[k]; ch = true; } });
@@ -3240,6 +3304,26 @@
       td.classList.add('pres-on'); td.style.boxShadow = 'inset 0 0 0 3px ' + presColor(o.u); td.setAttribute('data-pres-n', presLabel(o));
       td.style.setProperty('--pc', presColor(o.u));
     });
+  }
+  // 신청 화면에 채팅 글·숨김을 바로 알림
+  function presWish(event, payload) {
+    if (pres.wch) pres.wch.send({ type: 'broadcast', event, payload }).catch(() => {});
+    if (pres.wbc) pres.wbc.postMessage(event === 'chat' ? { k: 'chat', m: payload } : { k: 'hide', id: payload.id });
+  }
+  let chatInTimer = null;
+  function presChatIn() {   // 간호사가 새 글을 쓰면: 원티드 탭이면 채팅 목록 새로, 아니면 원티드 탭에 표시
+    clearTimeout(chatInTimer);
+    chatInTimer = setTimeout(() => {
+      if (S.tab === 'wish' && $('#chatBody')) loadChat();
+      else { S.chatNew = (S.chatNew || 0) + 1; chatBadge(); }   // 다시 그리지 않음 (고치던 칸·입력이 날아가지 않게)
+    }, 400);
+  }
+  function chatBadge() {
+    const b = document.querySelector('#tabs button[data-tab="wish"]'); if (!b) return;
+    let s = b.querySelector('.chat-new');
+    if (!S.chatNew) { if (s) s.remove(); return; }
+    if (!s) { s = document.createElement('span'); s.className = 'badge chat-new'; s.title = '신청 화면 채팅 새 글'; b.appendChild(s); }
+    s.textContent = '🗨 ' + S.chatNew;
   }
   function presSaved(p) {
     if (!p || p.id === pres.me) return;
