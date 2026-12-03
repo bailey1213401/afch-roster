@@ -8,7 +8,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const TYPES = ['RN', 'AN'];
-  const CODE_LIST = ['D', 'C', '1', '1비', 'E', 'E비', 'eE', 'LE', 'N', '휴', '정', '정A', '정P', '청', '공', '포', '교', '훈', '장', 'TS', '파', '입', '역', '출'];
+  const CODE_LIST = ['D', 'C', '1', '1비', 'E', 'E비', 'eE', 'LE', 'N', '휴', '정', '정A', '정P', '청', '보', '공', '포', '교', '훈', '장', 'TS', '파', '입', '역', '출'];
   const META_FONT = { a: '#1155cc', 1: '#cc0000', 2: '#0b5394', 3: '#38761d' };
   const RN_GROUP_LIST = ['시니어', '중간', '막내', '실습'];
   const AN_GROUP_LIST = ['주무관', '의무병'];
@@ -1854,7 +1854,9 @@
     else h += '<table class="list"><thead><tr><th style="width:110px">받은 시각</th><th style="width:170px">이름</th><th>원티드</th><th style="width:150px"></th></tr></thead><tbody>' +
       list.map(x => {
         const full = findStaffName(staff, String(x.name).trim());
-        const items = (x.items || []).map(it => '<div>' + esc(it.day) + '일 ' + esc(it.kind) + ' <b>' + esc(it.code === '휴' ? '휴무' : it.code) + '</b> · ' + esc(it.rank) + '순위' + (it.note ? ' <span class="note">(' + esc(it.note) + ')</span>' : '') + '</div>').join('');
+        const items = (x.items || []).map(it => it.kind === '글'
+          ? '<div style="margin:3px 0;padding:4px 6px;background:#f6f1ff;border-radius:6px"><b>3순위(글)</b> ' + esc(it.note) + '</div>'
+          : '<div>' + esc(it.day) + '일 ' + esc(it.kind === '금지' ? '불희망' : it.kind) + ' <b>' + esc(it.code === '휴' ? '휴무' : it.code) + '</b> · ' + esc(it.rank) + '순위' + (it.note ? ' <span class="note">(' + esc(it.note) + ')</span>' : '') + '</div>').join('');
         return '<tr style="' + (x.done ? 'opacity:.5' : '') + '"><td>' + esc(new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</td>' +
           '<td>' + esc(x.name) + (full && full !== x.name ? '<div class="note">→ ' + esc(full) + '</div>' : '') +
           (!full ? '<div class="lv-주의">명단에서 못 찾음</div>' : '') + (names[x.name] > 1 ? '<div class="lv-주의">여러 번 냄</div>' : '') + '</td>' +
@@ -1872,6 +1874,7 @@
       if (!x || x.done) continue;
       const name = findStaffName(staff, String(x.name).trim()) || x.name;
       (x.items || []).forEach(it => {
+        if (it.kind === '글' || !Number(it.day)) return;   // 3순위 자유 글은 표에 안 넣음 (위 목록에서 읽기)
         S.wishes.push({ name, day: Number(it.day), kind: it.kind === '금지' ? '금지' : '희망', code: String(it.code || ''), rank: Number(it.rank) || 3, note: it.note || x.memo || '' });
         n++;
       });
@@ -2110,7 +2113,8 @@
     const ph = P.photos || {};
     const phLine = (k, label) => '<div>' + label + ': ' + (ph[k] ? '<span style="color:#2e7d32;font-weight:700">' + (ph[k].read ? '자동으로 읽음 ✓' : '메일로 보냄 ✓') + '</span> <span class="note">' + ph[k].n + '장 · ' + esc(askWhen(ph[k].at)) + ' · ' + esc(ph[k].by) + '</span>' : '<span class="lv-주의">아직 안 올림</span>') + '</div>';
     h += '<div class="card"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p>' +
-      phLine('prev', S.config.month + '월 근무표 최종본 사진') + phLine('staff', nm.replace(/^\d+년 /, '') + ' 명단(grade) 사진') +
+      (st.prev ? '<div>③ ' + S.config.month + '월 근무표 최종본: <span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">(다시 할 필요 없음)</span></div>' : phLine('prev', S.config.month + '월 근무표 최종본 사진')) +
+      (st.staff ? '<div>① ' + nm.replace(/^\d+년 /, '') + ' 명단: <span style="color:#2e7d32;font-weight:700">완료 ✓</span></div>' : phLine('staff', nm.replace(/^\d+년 /, '') + ' 명단(grade) 사진')) +
       (can && !P.done ? '<div class="bar" style="margin-top:8px"><button class="primary" data-act="prepPhotos">사진 올리기</button><span class="note">올리면 Claude가 읽어서 ①명단·③근무표 미리 보기를 띄웁니다. 확인 후 넣으세요.</span></div>' : '') + '</div>';
 
     // ① 명단
@@ -2147,8 +2151,9 @@
       '<p class="note">위 [사진 올리기]로 최종본 사진을 올리면 Claude가 읽어 RN·AN을 차례로 넣습니다. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
       (can && !st.prev ? '<div class="bar"><button class="primary" data-act="prepCurrent">✓ 지금 RN·AN 표가 최종본 (사진 없이)</button><span class="note">RN·AN 근무표 탭을 이미 최신으로 고쳐 두었으면 이것만 누르면 됩니다 (크레딧 안 씀).</span></div>' : '') +
       TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">' + (x.current ? '지금 표 사용 ✓' : '넣음 ✓') + '</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
+      (st.prev ? '<details style="margin-top:6px"><summary class="note" style="cursor:pointer">다시 넣기 (사진·붙여넣기)</summary>' : '') +
       '<div class="bar">' + (can ? TYPES.map(t => '<button data-act="photo" data-type="' + t + '">' + t + ' 사진 올리기</button><button data-act="prepPaste" data-type="' + t + '">' + t + ' 붙여넣기</button>').join('') : '') +
-      '<span class="sp"></span>' + stepBtn('prev') + '</div></div>';
+      '<span class="sp"></span>' + stepBtn('prev') + '</div>' + (st.prev ? '</details>' : '') + '</div>';
 
     // ④ 시작
     const ready = st.staff && st.prev;
@@ -2245,7 +2250,11 @@
     const nm = nextMonthLabel(), cm = S.config.month + '월';
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
-    const slot = (k, title, note) => '<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px">' +
+    const st0 = P.steps || {};
+    const slot = (k, title, note) => (k === 'prev' && st0.prev) || (k === 'staff' && st0.staff)
+      ? '<details style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px"><summary style="cursor:pointer"><b>' + title + '</b> <span style="color:#2e7d32;font-weight:700">이미 완료 ✓</span> <span class="note">(다시 올리려면 누르기)</span></summary>' +
+        '<input data-slot="' + k + '" type="file" accept="image/*" multiple style="width:100%;margin-top:6px"><div data-thumbs="' + k + '" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div></details>'
+      : '<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px">' +
       '<b>' + title + '</b>' + ((P.photos || {})[k] ? ' <span class="note">(이미 올림 · 다시 올려도 됩니다)</span>' : '') +
       '<p class="note" style="margin:2px 0 6px">' + note + '</p>' +
       '<input data-slot="' + k + '" type="file" accept="image/*" multiple style="width:100%">' +
@@ -2434,39 +2443,67 @@
     if (!rows.length) { toast('명단 사진에서 이름을 읽지 못했습니다.'); if (then) then(); return; }
     const old = P.staff.slice();
     const findOld = (t, n) => old.find(p => p.type === t && p.name && (p.name === n || bareName(p.name) === bareName(n)));
-    // 구역마다 grade 기본값: 그 구역 사람들이 지금 가진 grade 중 가장 많은 것, 없으면 순서대로
-    const secs = [...new Set(rows.filter(r => r.type === 'RN').map(r => r.sec))].sort((a, b) => a - b);
-    const gl = groupsOf('RN'), pick = {};
-    secs.forEach((s, i) => {
-      const cnt = {}; rows.filter(r => r.type === 'RN' && r.sec === s).forEach(r => { const o = findOld('RN', r.name); if (o) cnt[o.group] = (cnt[o.group] || 0) + 1; });
-      const best = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
-      pick[s] = best || gl[Math.min(i, gl.length - 1)];
-    });
+    // RN grade는 "어디서부터 중간 / 어디서부터 막내" 두 사람만 고르면 됨 (사진 순서 = 시니어 → 중간 → 막내)
+    const rn = rows.filter(r => r.type === 'RN'), gl = groupsOf('RN');
+    const G_MID = gl[1] || '중간', G_JR = gl[2] || '막내';
+    const secs = [...new Set(rn.map(r => r.sec))].sort((a, b) => a - b);
+    const firstOf = s => rn.findIndex(r => r.sec === s);
+    // 기본값: 지금 명단에 grade가 나뉘어 있으면 그대로, 아니면 사진의 굵은 선(마지막 묶음 = 막내, 그 앞 = 중간)
+    const oldG = rn.map(r => (findOld('RN', r.name) || {}).group);
+    let midAt = oldG.indexOf(G_MID), jrAt = oldG.indexOf(G_JR);
+    if (midAt < 0 && jrAt < 0 && secs.length >= 2) {
+      jrAt = firstOf(secs[secs.length - 1]);
+      if (secs.length >= 3) midAt = firstOf(secs[secs.length - 2]);
+    }
+    if (jrAt < 0) jrAt = rn.length;
+    if (midAt < 0 || midAt > jrAt) midAt = jrAt;
+    const roleOf = r => { const o = findOld('RN', r.name); return o ? o.role || '' : ''; };
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
     const gone = old.filter(p => p.name && !rows.some(r => r.type === p.type && findOld(r.type, r.name) === p));
+    const opt = (sel, last) => rn.map((r, i) => '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(bareName(r.name) || r.name) + '</option>').join('') +
+      '<option value="' + rn.length + '"' + (sel >= rn.length ? ' selected' : '') + '>' + last + '</option>';
     el.innerHTML = '<div class="box" style="text-align:left;width:min(560px,95vw);max-height:92vh;display:flex;flex-direction:column">' +
       '<h2 style="margin:0 0 6px;font-size:16px">' + esc(mkLabel(P.month)) + ' 명단: 사진에서 읽은 결과</h2>' +
       '<div style="margin:0 0 6px;padding:8px 10px;border-radius:8px;background:linear-gradient(90deg,#161a33,#3a2048);color:#fff;font-size:13px">' +
-      '<b style="color:#ff8fb1;font:500 15px Georgia,serif">Friday</b> · 분석 완료 — RN ' + rows.filter(r => r.type === 'RN').length + '명 (' + secs.length + '구역) · AN ' + rows.filter(r => r.type === 'AN').length + '명' +
+      '<b style="color:#ff8fb1;font:500 15px Georgia,serif">Friday</b> · 분석 완료 — RN ' + rn.length + '명 · AN ' + rows.filter(r => r.type === 'AN').length + '명' +
       ' · 새 사람 ' + rows.filter(r => !findOld(r.type, r.name)).length + ' · 빠지는 사람 ' + gone.length + (says.length ? ' · 기간 메모 ' + says.length + '건' : '') + '</div>' +
-      '<p class="note" style="margin:0 0 8px">굵은 실선으로 나뉜 구역마다 grade를 골라 주세요. 사진과 비교한 뒤 [이대로 바꾸기]를 누르면 ① 명단 표가 이 순서로 바뀝니다. (이미 적은 기간·빠지는 날은 그대로 둡니다)</p>' +
-      '<div style="overflow:auto;flex:1 1 auto;min-height:0">' +
-      secs.map(s => '<div style="margin-bottom:8px"><b>RN ' + s + '구역</b> → <select data-sec="' + s + '">' + gl.map(g => '<option' + (g === pick[s] ? ' selected' : '') + '>' + esc(g) + '</option>').join('') + '</select><br>' +
-        rows.filter(r => r.type === 'RN' && r.sec === s).map(r => esc(r.name) + (findOld('RN', r.name) ? '' : ' <span class="lv-주의">(새 사람)</span>')).join(', ') + '</div>').join('') +
-      (rows.some(r => r.type === 'AN') ? '<div style="margin-bottom:8px"><b>AN</b><br>' + rows.filter(r => r.type === 'AN').map(r => esc(r.name) + (findOld('AN', r.name) ? '' : ' <span class="lv-주의">(새 사람)</span>')).join(', ') + '</div>' : '') +
+      '<p class="note" style="margin:0 0 8px">RN은 사진 순서대로 위에서부터 <b>시니어 → 중간 → 막내</b>입니다. 중간·막내가 <b>누구부터</b>인지만 골라 주세요. 선임·차선임도 여기서 고칠 수 있습니다. (이미 적은 기간·빠지는 날은 그대로 둡니다)</p>' +
+      '<div class="bar" style="margin:0 0 8px"><label>중간은 <select id="srMid">' + opt(midAt, '(중간 없음)') + '</select> 부터</label>' +
+      '<label>막내는 <select id="srJr">' + opt(jrAt, '(막내 없음)') + '</select> 부터</label></div>' +
+      '<div style="overflow:auto;flex:1 1 auto;min-height:0"><div id="srList"></div>' +
+      (rows.some(r => r.type === 'AN') ? '<div style="margin:8px 0"><b>AN</b><br>' + rows.filter(r => r.type === 'AN').map(r => esc(r.name) + (findOld('AN', r.name) ? '' : ' <span class="lv-주의">(새 사람)</span>')).join(', ') + '</div>' : '') +
       (gone.length ? '<div style="margin-bottom:8px"><b>명단에서 빠지는 사람</b><br>' + gone.map(p => esc(p.type + ' ' + p.name)).join(', ') + '</div>' : '') +
       (says.length ? '<div style="margin-bottom:8px"><b>비고에서 읽은 기간</b> <span class="note">(바꾼 뒤 "말로 입력" 칸에 넣어 미리 보기까지 해 둡니다)</span><br>' + says.map(esc).join('<br>') + '</div>' : '') +
       '</div><div class="bar" style="margin:10px 0 0;justify-content:flex-end"><button data-b="no">안 바꿈</button><button class="primary" data-b="ok">이대로 바꾸기</button></div></div>';
     document.body.appendChild(el);
+    const roles = rn.map(roleOf);
+    const gOf = i => i >= +$('#srJr').value ? G_JR : i >= +$('#srMid').value ? G_MID : gl[0];
+    const labOf = i => roles[i] || gOf(i);   // 선임·차선임은 따로 묶어 보여 줌 (grade는 그대로 시니어)
+    function drawList() {
+      if (+$('#srMid').value > +$('#srJr').value) $('#srMid').value = $('#srJr').value;
+      let h = '', cur = '';
+      rn.forEach((r, i) => {
+        const g = labOf(i);
+        if (g !== cur) { cur = g; h += '<div style="margin:8px 0 2px;font-weight:700;color:var(--accent,#c2336a)">RN ' + esc(g) + ' · ' + rn.filter((_, j) => labOf(j) === g).length + '명</div>'; }
+        h += '<div style="display:flex;gap:6px;align-items:center;padding:2px 0"><span style="flex:1">' + esc(r.name) + (findOld('RN', r.name) ? '' : ' <span class="lv-주의">(새 사람)</span>') + '</span>' +
+          '<select data-role="' + i + '" style="width:auto">' + ['', '선임', '차선임'].map(x => '<option value="' + x + '"' + (x === roles[i] ? ' selected' : '') + '>' + (x || '-') + '</option>').join('') + '</select></div>';
+      });
+      $('#srList').innerHTML = h;
+    }
+    drawList();
+    el.addEventListener('change', e => {
+      if (e.target.dataset.role !== undefined) { roles[+e.target.dataset.role] = e.target.value; }
+      drawList();
+    });
     el.addEventListener('click', e => {
       const b = e.target.closest('button[data-b]'); if (!b) return;
       if (b.dataset.b === 'ok') {
-        el.querySelectorAll('select[data-sec]').forEach(s => { pick[s.dataset.sec] = s.value; });
         P.staff = rows.map(r => {
           const o = findOld(r.type, r.name);
           const p = o ? Object.assign({}, o) : { type: r.type, group: groupsOf(r.type)[0], role: '', name: r.name };
-          if (r.type === 'RN') p.group = pick[r.sec];
+          const i = rn.indexOf(r);
+          if (i >= 0) { p.group = gOf(i); p.role = roles[i]; }
           return p;
         });
         log('prep', '명단 사진 읽기로 다음 달 명단 바꿈 (' + P.staff.length + '명)'); markDirty('prep'); render();
