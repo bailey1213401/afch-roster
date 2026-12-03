@@ -965,7 +965,7 @@
       seen[k] = 1;
       let rest = cells.slice(at + 1);
       while (rest.length && SKIP_WORDS.test(rest[0])) rest.shift();
-      const p = ro.staff[k], ch = [], bad = [];
+      const p = ro.staff[k], ch = [], bad = [], unk = {};
       if (withPrev) {
         rest.splice(0, 5).forEach((t, i) => {
           if (BLANK.test(t)) return;
@@ -976,11 +976,12 @@
       rest.forEach((t, i) => {
         const d = startDay - 1 + i;
         if (d >= n) { if (!BLANK.test(t)) bad.push((d + 1) + '일: 이 달에 없는 날'); return; }
+        if (t === '?') { unk[d] = 1; return; }
         if (BLANK.test(t)) return;
-        const c = normCode(t); if (!c) { bad.push((d + 1) + '일: ' + t); return; }
+        const c = normCode(t); if (!c) { bad.push((d + 1) + '일: ' + t); unk[d] = 1; return; }
         if ((p.codes[d] || '') !== c) ch.push({ d, from: p.codes[d] || '', to: c });
       });
-      people.push({ k, name: p.name, ch, bad, count: rest.length });
+      people.push({ k, name: p.name, ch, bad, unk, count: rest.length });
     });
     return { people, errors };
   }
@@ -1005,10 +1006,28 @@
       const total = parsed.people.reduce((a, x) => a + x.ch.length, 0);
       let h = '<div style="margin-bottom:6px"><b>' + parsed.people.length + '명 · 바뀌는 칸 ' + total + '개</b> <span class="note">아래를 사진·원본과 비교해 보고 넣으세요.</span></div>';
       if (parsed.errors.length) h += '<div class="err" style="margin-bottom:6px">' + parsed.errors.map(esc).join('<br>') + '</div>';
-      h += '<table class="list" style="min-width:0"><thead><tr><th style="width:150px">이름</th><th>바뀌는 칸 (지금 → 새로)</th></tr></thead><tbody>' +
-        parsed.people.map(x => '<tr><td>' + esc(x.name) + '<br><span class="note">' + x.count + '칸 읽음</span></td><td>' +
-          (x.ch.length ? x.ch.map(c => '<span style="white-space:nowrap;margin-right:8px">' + (c.prev ? '전월' + (c.d - 5) : (c.d + 1) + '일') + ' ' + esc(c.from || '빈칸') + '→<b>' + esc(c.to) + '</b></span>').join(' ') : '<span class="note">바뀌는 칸 없음</span>') +
-          (x.bad.length ? '<div class="err">못 읽은 칸: ' + x.bad.map(esc).join(', ') + '</div>' : '') + '</td></tr>').join('') + '</tbody></table>';
+      // 근무표 모양 표: 사람 = 줄, 1일~말일 = 칸. 바뀌는 칸은 굵은 테두리, 못 읽은 칸(?)은 노랑
+      const ro = S.rosters[type], days = monthDays();
+      const td = 'border:1px solid var(--line);padding:2px 0;text-align:center;min-width:26px;font-size:12px;';
+      const sticky = 'position:sticky;left:0;background:var(--bg,#fff);z-index:1;';
+      h += '<div class="note" style="margin-bottom:4px"><span style="outline:2px solid #e0457b;outline-offset:-2px;padding:0 4px">굵은 테두리</span> = 바뀌는 칸 · ' +
+        '<span style="background:#fff3a0;padding:0 4px">?</span> = 못 읽은 칸 (그대로 둠) · 흐린 글자 = 지금 그대로</div>' +
+        '<div style="overflow:auto;max-width:100%"><table style="border-collapse:collapse;white-space:nowrap"><thead><tr><th style="' + td + sticky + 'min-width:70px">이름</th>' +
+        days.map((x, d) => '<th style="' + td + (x.holiday || x.weekend ? 'color:#c62828;' : '') + '">' + (d + 1) + '</th>').join('') + '</tr></thead><tbody>' +
+        parsed.people.map(x => {
+          const p = ro.staff[x.k], to = {};
+          x.ch.forEach(c => { if (!c.prev) to[c.d] = c.to; });
+          return '<tr><td style="' + td + sticky + 'text-align:left;padding:2px 4px">' + esc(bareName(x.name)) + '</td>' +
+            days.map((_, d) => {
+              if (to[d] !== undefined) return '<td style="' + td + cellStyle(to[d], '') + 'font-weight:700;outline:2px solid #e0457b;outline-offset:-2px">' + esc(to[d]) + '</td>';
+              if (x.unk[d]) return '<td style="' + td + 'background:#fff3a0">?</td>';
+              const c = p.codes[d] || '';
+              return '<td style="' + td + cellStyle(c, '') + 'opacity:.45">' + esc(c) + '</td>';
+            }).join('') + '</tr>' +
+            (x.bad.length ? '<tr><td colspan="' + (days.length + 1) + '" class="err" style="font-size:12px">' + esc(x.name) + ' 못 읽은 칸: ' + x.bad.map(esc).join(', ') + '</td></tr>' : '');
+        }).join('') + '</tbody></table></div>';
+      const prevCh = parsed.people.filter(x => x.ch.some(c => c.prev));
+      if (prevCh.length) h += '<div class="note" style="margin-top:6px">전월 말 칸: ' + prevCh.map(x => esc(bareName(x.name)) + ' ' + x.ch.filter(c => c.prev).map(c => '전월' + (c.d - 5) + ' ' + esc(c.to)).join(' ')).join(' · ') + '</div>';
       $('#pasteOut').innerHTML = h;
       $('#pasteApply').disabled = !total;
     };
@@ -1017,7 +1036,13 @@
     $('#pasteClose').onclick = done;
     if (preset.text) {
       $('#pasteText').value = preset.text;
-      if (preset.note) $('#pasteOut').insertAdjacentHTML('beforebegin', '<div class="note" style="margin-top:6px">' + preset.note + '</div>');
+      // 사진에서 읽은 경우: 글자 칸은 숨기고 표를 크게 (필요하면 [읽은 글자 보기]로 고칠 수 있음)
+      const raw = [$('#pasteText'), $('#pasteText').previousElementSibling, $('#pasteStart').closest('.bar')];
+      raw.forEach(x => { x.style.display = 'none'; });
+      if (preset.note) $('#pasteOut').insertAdjacentHTML('beforebegin', '<div class="note" style="margin-top:6px">' + preset.note +
+        ' <a href="#" id="pasteRaw">읽은 글자 보기·고치기</a></div>');
+      const rawBtn = $('#pasteRaw');
+      if (rawBtn) rawBtn.onclick = e => { e.preventDefault(); raw.forEach(x => { x.style.display = ''; }); rawBtn.remove(); };
       preview();
     } else $('#pasteText').focus();
     $('#pasteApply').onclick = async () => {
@@ -1033,8 +1058,26 @@
       });
       markDirty(type);
       if (S.check[type]) S.check[type] = checkRoster(buildInput(type));
-      render(); toast(n + '칸을 넣었습니다. (직접 입력)'); done();
+      // 다음 달 준비 중이면 ③에 "넣음" 기록. RN·AN 둘 다 넣으면 ③ 자동 완료
+      const P = S.prep;
+      if (P && !P.done) {
+        (P.pasted = P.pasted || {})[type] = { by: S.user, at: new Date().toISOString(), n };
+        if (!P.steps.prev && TYPES.every(t => P.pasted[t])) { P.steps.prev = { by: S.user, at: new Date().toISOString() }; log('prep', '준비 단계 prev 자동 완료 (RN·AN 최종본 넣음)'); }
+        markDirty('prep');
+      }
+      // 넣은 근무표 탭으로 가서 넣은 칸을 잠깐 반짝여 보여 줌
+      S.tab = type; el.remove(); render();
+      flashCells(parsed.people.flatMap(x => x.ch.filter(c => !c.prev).map(c => [x.k, c.d])));
+      toast(type + ' ' + S.config.month + '월 근무표에 ' + n + '칸을 넣었습니다. 분홍 테두리 칸이 넣은 칸입니다.');
+      if (preset.then) setTimeout(preset.then, 2500);
     };
+  }
+  function flashCells(list) {
+    const els = list.map(([k, d]) => document.querySelector('#view td.cell[data-k="' + k + '"][data-d="' + d + '"]')).filter(Boolean);
+    if (!els.length) return;
+    els[0].scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    els.forEach(e => { e.style.transition = 'box-shadow .3s'; e.style.boxShadow = 'inset 0 0 0 3px #e0457b'; });
+    setTimeout(() => els.forEach(e => { if (document.body.contains(e)) e.style.boxShadow = ''; }), 4000);
   }
 
   // 사진으로 입력: 사진을 줄여서 관리자 메일로 보냄 (받는 주소는 Supabase 비밀 값 PHOTO_TO)
@@ -1391,7 +1434,8 @@
 
     // ③ 이번 달 최종본
     h += '<div class="card"><h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
-      '<p class="note">간호가 고친 ' + S.config.month + '월 근무표를 사진으로 올리거나(관리자 메일로 감), 엑셀에서 복사해 붙여 넣으세요. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다.</p>' +
+      '<p class="note">위 [사진 올리기]로 최종본 사진을 올리면 Claude가 읽어 RN·AN을 차례로 넣습니다. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
+      TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">넣음 ✓</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
       '<div class="bar">' + (can ? TYPES.map(t => '<button data-act="photo" data-type="' + t + '">' + t + ' 사진 올리기</button><button data-act="prepPaste" data-type="' + t + '">' + t + ' 붙여넣기</button>').join('') : '') +
       '<span class="sp"></span>' + stepBtn('prev') + '</div></div>';
 
@@ -1657,6 +1701,7 @@
       return rolesSave(v => { if (v.managers.map(lc).indexOf(e) < 0) v.managers.push(e); }, '준비 담당자 추가: ' + e);
     }
     if (act === 'roleDel') { const i = Number(el.dataset.i); return rolesSave(v => { v.managers.splice(i, 1); }, '준비 담당자 빼기'); }
+    if (act === 'prepSee') { S.tab = el.dataset.type; render(); return; }
     if (!canPrep()) { toast('관리자가 지정한 준비 담당자만 할 수 있습니다.'); return; }
     if (act === 'prepStart') {
       const nm = nextMonthLabel(), n = monthDays().length;
