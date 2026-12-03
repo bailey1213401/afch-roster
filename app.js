@@ -2286,19 +2286,38 @@
   const canPrep = () => isAdmin() || !!(S.roles && (S.roles.managers || []).map(lc).indexOf(lc(S.user)) >= 0);
   const nextMk = () => { const c = S.config; return c.month === 12 ? mkOf(c.year + 1, 1) : mkOf(c.year, c.month + 1); };
   const prepOn = () => !!(S.prep && S.prep.month === nextMk() && !S.prep.done);
+  const prevMk = () => { const c = S.config; return c.month === 1 ? mkOf(c.year - 1, 12) : mkOf(c.year, c.month - 1); };
+  // ④ 되돌리기 정보: 월 설정(config.started)에 남김 → 다음 달 준비를 새로 시작해도 지워지지 않음 (14일 동안)
+  function undoInfo() {
+    const c = S.config, cur = monthKey(), fresh = at => at && Date.now() - new Date(at).getTime() < 14 * 864e5;
+    if (c.started && c.started.to === cur && c.started.from && fresh(c.started.at)) return c.started;
+    const P = S.prep;
+    if (P && P.done && P.done.from && P.month === cur && fresh(P.done.at)) return { from: P.done.from, to: cur, at: P.done.at, by: P.done.by };
+    if (S.archGuess && S.archGuess.to === cur) return S.archGuess;
+    if (S.archChecked !== cur && !c.started) {   // 예전 버전으로 ④를 누른 경우: 보관본이 최근(7일 안)이면 되돌리기 가능
+      S.archChecked = cur;
+      const from = prevMk();
+      store.load('archive:' + from + ':config').then(row => {
+        if (row && row.at && Date.now() - new Date(row.at).getTime() < 7 * 864e5 && monthKey() === cur) { S.archGuess = { from, to: cur, at: row.at, by: '' }; render(); }
+      }).catch(() => {});
+    }
+    return null;
+  }
   const groupsOf = t => (t === 'AN' ? AN_GROUP_LIST : RN_GROUP_LIST);
 
   function prepView() {
     const nm = nextMonthLabel(), mk = nextMk(), P = S.prep && S.prep.month === mk ? S.prep : null;
     const can = canPrep(), dis = can ? '' : ' disabled';
-    let h = '';
+    // 끝난 단계는 흐리게 (마우스를 올리거나 누르면 또렷하게) — 완료 취소하면 원래 색
+    let h = '<style>.card.stepdone{opacity:.5;background:#f3f4f6;transition:opacity .15s}.card.stepdone:hover,.card.stepdone:focus-within{opacity:1}' +
+      '.card.stepdone h2::after{content:"  · 끝난 단계";font-size:12px;font-weight:400;color:#6b7280}</style>';
     if (!S.roles && !store.local) h += '<div class="card"><p class="err">관리자·준비 담당자 명단이 아직 없습니다. Supabase SQL Editor에서 <b>prep.sql</b>을 (관리자 이메일을 넣어) 한 번 돌려 주세요.</p></div>';
     // ④를 누른 직후: 달이 넘어가 [다음 달]이 바뀌어도 되돌리기는 계속 보여 줌
-    const J = S.prep && S.prep.done && S.prep.done.from && S.prep.month === monthKey() ? S.prep : null;
-    if (!P && J && can) {
-      h += '<div class="card" style="border-color:#f5b6cd"><h2>④ ' + esc(mkLabel(J.month)) + ' 근무표 시작함 <span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">' + esc(askWhen(J.done.at)) + ' · ' + esc(J.done.by) + '</span></h2>' +
-        '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(J.done.from)) + ' 근무표로 되돌리기</button>' +
-        '<span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(J.done.from)) + ' 표·원티드로 돌아갑니다. 지금 ' + esc(mkLabel(J.month)) + ' 표는 [버전 기록]에 남겨 둡니다.</span></div></div>';
+    const J = undoInfo();
+    if (J && can) {
+      h += '<div class="card" style="border-color:#f5b6cd"><h2>④ ' + esc(mkLabel(J.to)) + ' 근무표 시작함 <span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">' + esc(askWhen(J.at)) + (J.by ? ' · ' + esc(J.by) : '') + '</span></h2>' +
+        '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(J.from)) + ' 근무표로 되돌리기</button>' +
+        '<span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(J.from)) + ' 표·원티드로 돌아갑니다. 지금 ' + esc(mkLabel(J.to)) + ' 표는 [버전 기록]에 남겨 둡니다.</span></div></div>';
     }
     if (!P) {
       h += '<div class="card"><h2>' + nm + ' 근무표 준비</h2>' +
@@ -2319,7 +2338,8 @@
 
     // ① 명단
     const cnt = t => P.staff.filter(p => p.type === t).length;
-    h += '<div class="card"><h2>① ' + nm.replace(/^\d+년 /, '') + ' 명단·grade ' + done(st.staff) + '</h2>' +
+    const card = x => '<div class="card' + (x ? ' stepdone' : '') + '">';
+    h += card(st.staff) + '<h2>① ' + nm.replace(/^\d+년 /, '') + ' 명단·grade ' + done(st.staff) + '</h2>' +
       '<p class="note">' + S.config.month + '월 명단에서 전출·전역(출·역)한 사람을 빼고 가져왔습니다. 전입자 추가, grade(막내 등) 변경, 전출자 삭제를 하세요. 명단 사진을 올리면 관리자 메일로 갑니다.</p>' +
       '<table class="list"><thead><tr><th>#</th><th>RN/AN</th><th>grade</th><th>직책</th><th>이름</th><th>기간·빠지는 날</th><th></th></tr></thead><tbody>' +
       P.staff.map((p, i) => '<tr data-pi="' + i + '"><td>' + (i + 1) + '</td>' +
@@ -2338,7 +2358,7 @@
         '<button data-act="photo" data-what="staff" data-type="RN">명단 사진 올리기</button>' : '') + stepBtn('staff') + '</div></div>';
 
     // ② 원티드
-    h += '<div class="card"><h2>② 원티드 받기 ' + (st.wish ? '<span style="color:#2e7d32;font-weight:700">마감 ✓</span> <span class="note">' + esc(askWhen(st.wish.at)) + ' · ' + esc(st.wish.by) + '</span>' : '<span class="lv-주의">받는 중</span>') + '</h2>' +
+    h += card(st.wish) + '<h2>② 원티드 받기 ' + (st.wish ? '<span style="color:#2e7d32;font-weight:700">마감 ✓</span> <span class="note">' + esc(askWhen(st.wish.at)) + ' · ' + esc(st.wish.by) + '</span>' : '<span class="lv-주의">받는 중</span>') + '</h2>' +
       '<p class="note">[링크 만들기]를 누르면 위 명단(이름만)이 신청 페이지의 이름 고르기 목록에 올라가고, 단톡방 문구가 복사됩니다. 명단을 고친 뒤에는 다시 눌러 주세요.</p>' +
       '<div class="bar">' + (can ? '<button class="primary" data-act="prepPublish">원티드 링크 만들기 · 명단 공개</button>' : '') +
       '<button data-act="prepGoWish">받은 원티드 보기</button><span class="sp"></span>' + stepBtn('wish', '마감 표시', '마감 취소') + '</div>' +
@@ -2347,7 +2367,7 @@
       '<div id="prepWishCount" class="note"></div></div>';
 
     // ③ 이번 달 최종본
-    h += '<div class="card"><h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
+    h += card(st.prev) + '<h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
       '<p class="note">위 [사진 올리기]로 최종본 사진을 올리면 Claude가 읽어 RN·AN을 차례로 넣습니다. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
       (can && !st.prev ? '<div class="bar"><button class="primary" data-act="prepCurrent">✓ 지금 RN·AN 표가 최종본 (사진 없이)</button><span class="note">RN·AN 근무표 탭을 이미 최신으로 고쳐 두었으면 이것만 누르면 됩니다 (크레딧 안 씀).</span></div>' : '') +
       TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">' + (x.current ? '지금 표 사용 ✓' : '넣음 ✓') + '</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
@@ -2357,7 +2377,7 @@
 
     // ④ 시작
     const ready = st.staff && st.prev;
-    h += '<div class="card"><h2>④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작 ' + (P.done ? done(P.done) : '') + '</h2>' +
+    h += card(P.done) + '<h2>④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작 ' + (P.done ? done(P.done) : '') + '</h2>' +
       '<p class="note">' + S.config.month + '월 근무표를 보관하고, ① 명단으로 ' + nm.replace(/^\d+년 /, '') + ' 빈 근무표를 만듭니다. 그다음 원티드 탭에서 받은 원티드를 표에 넣고 자동 편성을 돌리세요.</p>' +
       (P.done ? (can && P.done.from ? '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(P.done.from)) + ' 근무표로 되돌리기</button><span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(P.done.from)) + ' 표·원티드로 돌아갑니다. 지금 표는 [버전 기록]에 남겨 둡니다.</span></div>' : '') : '<button class="primary" data-act="prepNewMonth"' + (ready && can ? '' : ' disabled') + '>' + nm + ' 근무표 시작</button>' +
         (ready ? '' : ' <span class="note">①·③ 완료 표시가 있어야 누를 수 있습니다.</span>')) + '</div>';
@@ -2847,7 +2867,7 @@
       const plan = P.staff.map(p => Object.assign({}, p));
       if (!(await newMonth(plan))) return;
       P.done = { by: S.user, at: new Date().toISOString(), from: S.lastArchived || '' }; markDirty('prep'); await flush();
-      S.tab = 'wish'; S.inboxMonth = P.month; render();
+      S.tab = 'prep'; render(); window.scrollTo(0, 0); startedGuide(P.month, P.done.from);
     }
   }
 
@@ -2919,6 +2939,7 @@
       for (const t of TYPES) await keep('archive:' + mk + ':' + t, S.rosters[t]);
       await keep('archive:' + mk + ':wishes', { list: S.wishes });
       await keep('archive:' + mk + ':config', { year: c.year, month: c.month, extraOff: c.extraOff || 0 });
+      if (S.prep) await keep('archive:' + mk + ':prep', S.prep);
       S.lastArchived = mk;
       TYPES.forEach(t => {
         const ro = S.rosters[t];
@@ -2944,33 +2965,64 @@
         });
       }
       S.wishes = []; c.year = ny; c.month = nm; c.extraOff = 0;
+      c.started = { from: mk, to: mkOf(ny, nm), at: new Date().toISOString(), by: S.user };
       ['config', 'RN', 'AN', 'wishes'].forEach(k => { S.dirty[k] = true; });
     } catch (e) { toast('시작하지 못했습니다 (지금 표는 그대로): ' + e.message); return false; } finally { idle(); }
     await flush();
     log('config', ny + '년 ' + nm + '월 근무표 시작 (' + mk + ' 보관)');
-    S.check = {}; S.tab = 'RN'; render();
-    toast(ny + '년 ' + nm + '월 근무표를 만들었습니다.' + (plan ? '' : ' 전입자는 [인원 편집]으로 추가하세요.'));
+    S.check = {};
+    if (!plan) { S.tab = 'RN'; render(); toast(ny + '년 ' + nm + '월 근무표를 만들었습니다. 전입자는 [인원 편집]으로 추가하세요.'); }
     return true;
+  }
+
+  // ④를 누른 직후 안내: 화면이 갑자기 바뀌어 당황하지 않게 무엇이 바뀌었는지와 다음 할 일을 보여 줌
+  function startedGuide(to, from) {
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(460px,94vw)"><h2>✓ ' + esc(mkLabel(to)) + ' 근무표를 만들었습니다</h2>' +
+      '<p>이제 화면 맨 위 달이 <b>' + esc(mkLabel(to)) + '</b>로 바뀌었습니다.</p>' +
+      '<ul style="margin:6px 0 10px 18px;padding:0;line-height:1.7">' +
+      '<li><b>RN·AN 탭</b>: ' + esc(mkLabel(to)) + ' 빈 근무표 (① 명단으로 만듦)</li>' +
+      '<li><b>원티드 탭</b>: 받은 원티드를 표에 넣고 자동 편성</li>' +
+      (from ? '<li>' + esc(mkLabel(from)) + ' 표·원티드는 보관했습니다. 잘못 눌렀으면 <b>다음 달 준비</b> 탭 맨 위 <b>[↩ 되돌리기]</b></li>' : '') +
+      '<li>다음 달 준비 탭은 이제 그다음 달용입니다. 지금 바로 시작할 필요는 없습니다.</li></ul>' +
+      '<div class="bar"><button class="primary" data-g="wish">원티드 탭으로</button><button data-g="stay">여기 머무르기</button></div></div>';
+    document.body.appendChild(el);
+    el.onclick = e => {
+      const g = e.target.dataset && e.target.dataset.g;
+      if (!g && e.target !== el) return;
+      el.remove();
+      if (g === 'wish') { S.tab = 'wish'; S.inboxMonth = to; S.inboxPicked = true; render(); }
+    };
   }
 
   // ④를 되돌리기: 시작할 때 보관한 지난달 RN·AN·원티드·월 설정으로 돌아감 (지금 표는 버전 기록에 남김)
   async function undoNewMonth() {
-    const P = S.prep, from = P && P.done && P.done.from; if (!from) return;
-    const c = S.config, cur = c.year + '년 ' + c.month + '월';
+    const U = undoInfo(), from = U && U.from; if (!from) return;
+    const c = S.config, cur = c.year + '년 ' + c.month + '월', curMk = monthKey();
     if (!confirm(cur + ' 근무표를 시작하기 전으로 되돌립니다.\n\n· RN·AN 근무표와 원티드 표가 보관해 둔 ' + mkLabel(from) + ' 것으로 바뀝니다.\n· 지금 ' + cur + ' 표는 [버전 기록]에 남겨 두니 나중에 다시 꺼낼 수 있습니다.\n· 다음 달 준비 ①~③은 그대로 둡니다.\n\n되돌릴까요?')) return;
     busy('되돌리는 중…');
     try {
       await flush();
       await snapshot(cur + ' → ' + mkLabel(from) + '로 되돌리기 직전');
       const rows = {};
-      for (const k of TYPES.concat(['wishes', 'config'])) rows[k] = await store.load('archive:' + from + ':' + k).catch(() => null);
+      for (const k of TYPES.concat(['wishes', 'config', 'prep'])) rows[k] = await store.load('archive:' + from + ':' + k).catch(() => null);
       if (TYPES.some(t => !rows[t] || !rows[t].value)) throw new Error(mkLabel(from) + ' 보관본을 찾지 못했습니다');
       TYPES.forEach(t => { S.rosters[t] = rows[t].value; S.dirty[t] = true; });
       S.wishes = rows.wishes && rows.wishes.value && Array.isArray(rows.wishes.value.list) ? rows.wishes.value.list : []; S.dirty.wishes = true;
       c.year = Number(from.slice(0, 4)); c.month = Number(from.slice(5));
       if (rows.config && rows.config.value) c.extraOff = rows.config.value.extraOff || 0;
+      delete c.started; S.archGuess = null; S.archChecked = curMk;
       S.dirty.config = true;
-      P.done = null; markDirty('prep');
+      // 다음 달 준비 되살리기: 보관본이 있으면 그것으로, 없으면 (그 뒤 새 준비를 시작한 경우) 되돌린 달의 준비로 고쳐 씀
+      const P = S.prep;
+      if (rows.prep && rows.prep.value && rows.prep.value.month === curMk) S.prep = Object.assign(rows.prep.value, { done: null });
+      else if (P && P.month === curMk) P.done = null;
+      else if (P) {
+        const t = { by: S.user, at: new Date().toISOString() };
+        P.month = curMk; P.done = null; P.steps = Object.assign({}, P.steps, { staff: P.steps && P.steps.staff || t, prev: P.steps && P.steps.prev || t });   // ④는 ①·③이 끝나야 눌렸으므로
+      }
+      if (S.prep) markDirty('prep');
       await flush();
       log('config', cur + ' 시작을 되돌려 ' + mkLabel(from) + ' 근무표로 돌아감');
       S.check = {}; render();
