@@ -106,8 +106,9 @@
         },
         // 원티드 마감 (wish_deadline.sql). 명단을 공개한 달에만 정할 수 있음
         async getDeadline(month) {
-          const { data, error } = await sb.from('roster_wish_names').select('deadline').eq('month', month).maybeSingle();
-          if (error) throw error; return data ? { published: true, deadline: data.deadline } : { published: false, deadline: null };
+          const { data, error } = await sb.from('roster_wish_names').select('deadline,names,updated_at,updated_by').eq('month', month).maybeSingle();
+          if (error) throw error;
+          return data ? { published: true, deadline: data.deadline, at: data.updated_at, by: data.updated_by || '', n: Array.isArray(data.names) ? data.names.length : 0 } : { published: false, deadline: null };
         },
         async setDeadline(month, iso) {
           const { data, error } = await sb.from('roster_wish_names').update({ deadline: iso }).eq('month', month).select('month');
@@ -2749,6 +2750,11 @@
     const open = st.published && (!st.deadline || Date.now() < new Date(st.deadline).getTime());
     // ② 완료 표시는 실제 마감 상태를 따라감 (지금 마감·정한 시각 지남 → 완료, 다시 열기 → 받는 중)
     const P = S.prep, closed = st.published && !open;
+    // 링크(명단 공개)는 서버 기록을 따름 — 되돌리기 등으로 준비 기록에서 빠졌으면 다시 채움
+    if (can && P.month === mk && st.published && !P.published) {
+      P.published = { by: st.by || '', at: st.at || new Date().toISOString(), n: st.n || 0 };
+      markDirty('prep'); render(); return;
+    }
     if (can && P.month === mk && !P.done && !!(P.steps && P.steps.wish) !== closed) {
       P.steps = Object.assign({}, P.steps, { wish: closed ? { by: S.user, at: st.deadline || new Date().toISOString() } : null });
       log('prep', '준비 단계 wish ' + (closed ? '완료 (마감됨)' : '취소 (다시 열림)')); markDirty('prep'); render(); return;
