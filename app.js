@@ -337,8 +337,20 @@
         '<li><b>원티드 탭</b> = 가능하면 지킴. 다른 규칙(필요 인원, 밤번 간격 등)과 부딪히면 못 들어줄 수 있습니다. 1순위 &gt; 금지 &gt; 2순위 &gt; 3순위 순으로 지킵니다.</li>' +
         '<li>원티드 탭 코드는 D·E·N·휴, 여러 개면 쉼표(예: 휴,N). "금지"는 그날 그 근무를 빼 달라는 뜻입니다.</li>' +
         '<li>원티드를 고친 뒤에는 자동 편성을 다시 돌려야 반영됩니다.</li>' +
-        '<li><b>신청 링크</b>는 로그인 없이 열립니다 (구글 폼 대신). 낸 사람은 남의 원티드를 볼 수 없습니다. 같은 사람이 여러 번 내면 "여러 번 냄"으로 표시되니 마지막 것만 넣고 나머지는 삭제하세요.</li>' +
+        '<li><b>신청 링크</b>는 로그인 없이 열립니다 (구글 폼 대신). 신청 페이지 위쪽 [👀 모두의 원티드] 탭에서 모두의 원티드(사유·하고 싶은 말 포함)와 겹치는 날(⚠)을 볼 수 있습니다. 같은 사람이 여러 번 내면 "여러 번 냄"으로 표시되니 마지막 것만 넣고 나머지는 삭제하세요.</li>' +
         '<li>다음 달 원티드는 미리 받아 둘 수 있고, [다음 달 근무표 시작] 뒤에 표에 넣을 수 있습니다.</li></ul>') +
+      sec('다음 달 준비 (명단·원티드·최종본을 한 화면에서)',
+        '<ol><li><b>다음 달 준비</b> 탭 → [○월 준비 시작]: 이번 달 명단에서 전출·전역자를 뺀 다음 달 명단이 만들어집니다.</li>' +
+        '<li>맨 위 <b>[사진 올리기]</b>: 다음 달 명단 사진·이번 달 근무표 최종본 사진을 올리면 Friday가 읽어 미리 보기를 띄웁니다. 확인 후 넣습니다.</li>' +
+        '<li><b>① 명단·grade</b>: 전입자 추가, grade 변경, 삭제. "말로 입력" 칸에 "박서준 10~14일 교육"처럼 적으면 기간이 들어갑니다.</li>' +
+        '<li><b>② 원티드 받기</b> → [원티드 링크 만들기 · 명단 공개]: 신청 페이지 이름 목록이 올라가고 단톡방 문구가 복사됩니다.</li>' +
+        '<li><b>③ 이번 달 최종본</b>: 사진 또는 [붙여넣기]로 RN·AN을 넣습니다. 마지막 5일이 다음 달 "전월 말"이 됩니다.</li>' +
+        '<li>다 되면 [다음 달 근무표 시작]으로 넘어갑니다. 준비 담당자로 지정된 사람과 관리자만 고칠 수 있습니다.</li></ol>') +
+      sec('Friday (AI 비서)',
+        '<ul><li><b>💬 Friday에게 말하기</b> (RN/AN 근무표 탭): "15일 N이 한 명 부족해", "김지현 20일 휴로", "이재영 일직 한 번만"처럼 말하면 바꿀 칸을 분홍 테두리로 보여 줍니다. [이대로 넣기]를 눌러야 들어갑니다. 편성 방식 자체를 바꾸는 요청은 관리자에게 피드백으로 보냅니다.</li>' +
+        '<li><b>❓ Friday에게 묻기</b> (화면 맨 위, 어느 탭에서나): 사용법을 물으면 답하고 [그 메뉴로 가기]로 데려다줍니다.</li>' +
+        '<li><b>사진 읽기</b>: 근무표·명단 사진을 Friday가 글자로 읽어 미리 보기를 보여 줍니다.</li>' +
+        '<li>Friday 대화는 근무표 편성 로직 발전을 위해 관리자(윤성님)에게 전달됩니다. 한 달 사용 한도가 있어 넘으면 다음 달까지 멈춥니다.</li></ul>') +
       sec('자동 편성이 지키는 것',
         '<p class="note" style="margin-top:0">자세한 순서와 점수는 <b>편성 로직</b> 탭에 있습니다. 요약하면:</p>' +
         '<ul><li>무조건: RN 매일 밤번에 시니어(선임 그룹) 1명</li><li>최우선: 근무 시간대별 필요 인원, 휴일 그룹 구성</li>' +
@@ -844,9 +856,11 @@
     return out.join(' / ');
   }
   function frText(x) {
-    return '■ ' + new Date(x.at).toLocaleString('ko-KR') + ' · ' + (x.by || '') + ' · ' + (x.type || '') + ' ' + (x.month || '') +
-      ' · ' + (x.error ? '오류' : x.applied ? '넣음' : '안 넣음') + (x.fb_sent ? ' · 피드백 보냄' : '') + '\n' +
+    const help = x.type === 'help';
+    return '■ ' + new Date(x.at).toLocaleString('ko-KR') + ' · ' + (x.by || '') + ' · ' + (help ? '묻기' : x.type || '') + ' ' + (x.month || '') +
+      ' · ' + (x.error ? '오류' : x.applied ? (help ? '메뉴로 감' : '넣음') : (help ? '안내만' : '안 넣음')) + (x.fb_sent ? ' · 피드백 보냄' : '') + '\n' +
       '  요청: ' + x.q + '\n' + (x.error ? '  오류: ' + x.error : '  답: ' + (x.reply || '').replace(/\n/g, ' ') +
+      (x.plan && x.plan.go ? '\n  안내한 메뉴: ' + ((GO[x.plan.go] || {}).label || x.plan.go) : '') +
       (frPlanText(x.plan) ? '\n  제안: ' + frPlanText(x.plan) : '') + (x.plan && x.plan.feedback ? '\n  못 하는 것: ' + x.plan.feedback : ''));
   }
   async function fridayView() {
@@ -861,11 +875,11 @@
       const people = new Set(l.map(x => x.by)).size;
       const row = x => '<tr><td>' + esc(new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })) +
         '<br><span class="note">' + esc(x.by || '') + '</span></td>' +
-        '<td>' + esc(x.type || '') + '<br><span class="note">' + esc(x.month || '') + '</span></td>' +
+        '<td>' + (x.type === 'help' ? '❓ 묻기' : esc(x.type || '')) + '<br><span class="note">' + esc(x.month || '') + '</span></td>' +
         '<td><b>' + esc(x.q) + '</b><br>' + (x.error ? '<span class="err">오류: ' + esc(x.error) + '</span>'
           : esc(x.reply || '').replace(/\n/g, '<br>') + (frPlanText(x.plan) ? '<div class="note">제안: ' + esc(frPlanText(x.plan)) + '</div>' : '') +
             (x.plan && x.plan.feedback ? '<div class="note" style="color:#8a5a00">못 하는 것: ' + esc(x.plan.feedback) + '</div>' : '')) + '</td>' +
-        '<td style="white-space:nowrap">' + (x.error ? '<span class="lv-위반">오류</span>' : x.applied ? '<span style="color:#2e7d32">✓ 넣음</span>' : '<span class="note">안 넣음</span>') +
+        '<td style="white-space:nowrap">' + (x.error ? '<span class="lv-위반">오류</span>' : x.applied ? '<span style="color:#2e7d32">✓ ' + (x.type === 'help' ? '메뉴로 감' : '넣음') + '</span>' : '<span class="note">안 넣음</span>') +
         (x.fb_sent ? '<br><span class="note">피드백 보냄</span>' : '') + (x.krw ? '<br><span class="note">약 ' + Math.round(x.krw) + '원</span>' : '') + '</td></tr>';
       $('#view').innerHTML = '<div class="card"><h2>Friday 기록 · ' + l.length + '건</h2>' +
         '<p class="note">간호들이 💬 Friday에게 한 말과 Friday의 답입니다 (최근 500건, ' + people + '명 · 약 ' + Math.round(krw).toLocaleString() + '원). ' +
@@ -1293,6 +1307,140 @@
         f.disabled = true;
         if (await sendFeedback(type, [], '[말로 고치기 요청] ' + m.feedback + '\n(원문: ' + m.ask + ')', null)) { m.fbSent = true; toast('관리자에게 보냈습니다.'); if (m.cid) m.cid.then(id => id && store.chatMark(id, { fb_sent: true })).catch(() => {}); }
         else f.disabled = false;
+        document.body.appendChild(el); draw();
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- ❓ Friday에게 묻기 (사용법 안내 + 그 메뉴로 데려가기)
+  // id → { tab, sel, label }. Friday는 이 지도와 사용 설명서만 보고 답함
+  const GO = {
+    prep: { tab: 'prep', sel: '#tabs [data-tab="prep"]', label: '다음 달 준비 탭 (명단·원티드 링크·최종본 넣기·다음 달 시작)' },
+    prepPhotos: { tab: 'prep', sel: '[data-act="prepPhotos"]', label: '다음 달 준비 > [사진 올리기] (명단·최종본 사진을 Friday가 읽음)' },
+    prepPublish: { tab: 'prep', sel: '[data-act="prepPublish"]', label: '다음 달 준비 > ② [원티드 링크 만들기 · 명단 공개]' },
+    prepPaste: { tab: 'prep', sel: '[data-act="prepPaste"]', label: '다음 달 준비 > ③ 최종본 붙여넣기' },
+    rn: { tab: 'RN', sel: '#tabs [data-tab="RN"]', label: 'RN 근무표 탭' },
+    an: { tab: 'AN', sel: '#tabs [data-tab="AN"]', label: 'AN 근무표 탭' },
+    cell: { tab: 'RN', sel: 'table.grid td.cell[data-d]', label: '근무표 칸 (눌러서 코드 고르기 = 손으로 고치기, 원티드 순위 지정)' },
+    generate: { tab: 'RN', sel: '[data-act="generate"]', label: '근무표 > [RN/AN 자동 편성]' },
+    check: { tab: 'RN', sel: '[data-act="check"]', label: '근무표 > [규칙 검사] (빨간 테두리)' },
+    chat: { tab: 'RN', sel: '[data-act="chat"]', label: '근무표 > [💬 Friday에게 말하기] (말로 칸·규칙 고치기)' },
+    staff: { tab: 'RN', sel: '[data-act="staff"]', label: '근무표 > [인원 편집] (전입·전출·그룹·선임)' },
+    paste: { tab: 'RN', sel: '[data-act="paste"]', label: '근무표 > [붙여넣기로 입력] (엑셀 표 한 번에 넣기)' },
+    photo: { tab: 'RN', sel: '[data-act="photo"]', label: '근무표 > [사진으로 입력] (고친 근무표 사진을 관리자 메일로)' },
+    xlsx: { tab: 'RN', sel: '[data-act="xlsx"]', label: '근무표 > [xlsx 내려받기] (파일 받기, 메일 보내기 — 받는 주소 바꿀 수 있음)' },
+    checkTab: { tab: 'check', sel: '#tabs [data-tab="check"]', label: '검사결과 탭 (RN·AN 문제 한눈에)' },
+    wish: { tab: 'wish', sel: '#view .card', label: '원티드 탭 > 원티드 받기 (링크 복사·단톡방 문구·받은 원티드 [표에 넣기])' },
+    wishTable: { tab: 'wish', sel: '#wishTable', label: '원티드 탭 > 원티드 표 (자동 편성이 쓰는 희망·금지)' },
+    rules: { tab: 'rules', sel: '#tabs [data-tab="rules"]', label: '규칙·예외 탭 (같이 근무 금지, 일직 횟수, 개인 예외)' },
+    logic: { tab: 'logic', sel: '#tabs [data-tab="logic"]', label: '편성 로직 탭 (자동 편성 우선순위)' },
+    settings: { tab: 'settings', sel: '#tabs [data-tab="settings"]', label: '설정 탭 (연·월, 공휴일, 필요 인원, 간호에게 확인 요청, 백업)' },
+    ver: { tab: 'ver', sel: '#tabs [data-tab="ver"]', label: '버전 기록 탭 (저장·되돌리기)' },
+    log: { tab: 'log', sel: '#tabs [data-tab="log"]', label: '변경 기록 탭 (누가 언제 무엇을 바꿨는지)' },
+    fb: { tab: 'fb', sel: '#tabs [data-tab="fb"]', label: '피드백 탭 (관리자에게 보낸 의견)' },
+    help: { tab: 'help', sel: '#tabs [data-tab="help"]', label: '사용 설명서 탭' },
+    tour: { tab: '', sel: '#btnTour', label: '맨 위 [따라하기] (화면을 눌러 가며 배우기)' },
+    reload: { tab: '', sel: '#btnReload', label: '맨 위 [새로고침] (다른 사람이 고친 것 불러오기)' },
+    pw: { tab: '', sel: '#btnPw', label: '맨 위 [비밀번호 변경]' },
+  };
+  function helpGuide() {
+    const d = document.createElement('div'); d.innerHTML = helpView();
+    d.querySelectorAll('li').forEach(li => li.insertAdjacentText('afterbegin', '- '));
+    d.querySelectorAll('h2,li,p,span').forEach(x => x.insertAdjacentText('afterend', '\n'));
+    const text = d.textContent.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+    const role = isAdmin() ? '관리자' : canPrep() ? '준비 담당자' : '간호(일반)';
+    return '[메뉴 지도] (id: 위치 — 하는 일)\n' + Object.keys(GO).map(k => k + ': ' + GO[k].label).join('\n') +
+      '\n\n[묻는 사람] ' + role + ' · 지금 보는 탭: ' + ((TABS.find(t => t[0] === S.tab) || [])[1] || S.tab) +
+      '\n\n[사용 설명서]\n' + text;
+  }
+  function goTo(id) {
+    const g = GO[id]; if (!g) return;
+    closePicker(); if (tour.on) endTour();
+    if (g.tab && S.tab !== g.tab) { S.tab = g.tab; render(); }
+    setTimeout(() => {
+      const t = document.querySelector(g.sel); if (!t) { toast('그 메뉴를 이 화면에서 찾지 못했습니다.'); return; }
+      t.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+      t.classList.remove('go-flash'); void t.offsetWidth; t.classList.add('go-flash');
+      setTimeout(() => t.classList.remove('go-flash'), 4200);
+    }, 60);
+  }
+  (function addAskButton() {
+    const st = document.createElement('style');
+    st.textContent = '@keyframes goFlash{0%,100%{box-shadow:0 0 0 0 rgba(224,69,123,0)}50%{box-shadow:0 0 0 5px rgba(224,69,123,.85)}}' +
+      '.go-flash{animation:goFlash .7s ease-in-out 6;border-radius:6px;position:relative;z-index:3}' +
+      '#btnAsk{background:linear-gradient(90deg,#3a2048,#161a33);color:#fff;border:0;font-weight:700}';
+    document.head.appendChild(st);
+    const b = document.createElement('button'); b.id = 'btnAsk'; b.title = '사용법을 물어보세요. 예: 메일로 보내려면? / 원티드는 어디서 넣어?';
+    b.innerHTML = '❓ Friday에게 묻기'; b.onclick = () => askDialog();
+    const t = $('#btnTour'); if (t) t.parentNode.insertBefore(b, t);
+  })();
+  function askDialog() {
+    closePicker();
+    const log1 = S.askLog = S.askLog || [];
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(560px,96vw);max-height:90vh;display:flex;flex-direction:column">' +
+      '<div style="display:flex;align-items:center;gap:10px;margin:-4px -4px 8px;padding:10px 12px;border-radius:10px;background:radial-gradient(circle at 20% 30%,#3a2048,#161a33);color:#fff">' +
+      '<div style="width:38px;height:38px;border-radius:50%;border:3px solid #e0457b;display:flex;align-items:center;justify-content:center;font:700 15px \'Segoe UI\',sans-serif;color:#ff8fb1;flex:none">F</div>' +
+      '<div><div style="font:500 20px/1.1 Georgia,\'Times New Roman\',serif;letter-spacing:.3px">Friday</div><div style="font-size:12px;color:#cfc8de">사용법 안내</div></div>' +
+      '<span style="margin-left:auto;display:flex;align-items:center;gap:6px;font:11px Georgia,serif;letter-spacing:1px;color:#9f98b3">powered by <img src="blackstone.png" alt="Blackstone" style="height:20px;border-radius:2px"></span></div>' +
+      '<div style="margin:0 0 6px;padding:5px 9px;border-radius:7px;background:#f3eefb;color:#5b3f86;font-size:12px">🔒 모든 대화 내용은 근무표 편성 로직 발전을 위해 <b>윤성님께 전달</b>됩니다.</div>' +
+      '<div id="askLog" style="overflow:auto;flex:1 1 auto;min-height:120px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fffafc"></div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px"><textarea id="askIn" rows="2" maxlength="500" placeholder="예: 메일로 보내려면? / 이것도 돼? / 원티드는 어느 메뉴에서 넣어?" style="flex:1;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit"></textarea>' +
+      '<button class="primary" id="askSend">묻기</button></div>' +
+      '<div class="bar" style="margin:8px 0 0;justify-content:flex-end"><button id="askClose">닫기</button></div></div>';
+    document.body.appendChild(el);
+    const bubble = (who, html) => '<div style="margin:6px 0;display:flex;justify-content:' + (who === 'me' ? 'flex-end' : 'flex-start') + '"><div style="max-width:92%;padding:6px 10px;border-radius:10px;' +
+      (who === 'me' ? 'background:#e0457b;color:#fff' : 'background:#fff;border:1px solid var(--line)') + '">' + html + '</div></div>';
+    const draw = () => {
+      $('#askLog').innerHTML = bubble('ai', '안녕하세요, 윤성님의 근무표 비서 <b>Friday</b>입니다.<br>사용법이 궁금하시면 편하게 물어보세요. 해당 메뉴로 바로 안내해 드립니다.') +
+        log1.map((m, i) => m.who === 'me' ? bubble('me', esc(m.text)) : bubble('ai', esc(m.text).replace(/\n/g, '<br>') +
+          (m.go && GO[m.go] ? '<div class="bar" style="margin-top:6px"><button class="primary" data-go="' + esc(m.go) + '">그 메뉴로 가기 →</button></div>' : '') +
+          (m.feedback && !m.fbSent ? '<div style="margin-top:6px;padding:6px;background:#fff3a0;border-radius:6px">아직 없는 기능: ' + esc(m.feedback) + '<br><button data-fb="' + i + '">관리자에게 피드백으로 보내기</button></div>' : '') +
+          (m.fbSent ? '<div class="note" style="color:#2e7d32">✓ 피드백으로 보냈습니다</div>' : ''))).join('');
+      $('#askLog').scrollTop = 1e9;
+    };
+    draw();
+    $('#askClose').onclick = () => el.remove();
+    $('#askIn').focus();
+    $('#askIn').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#askSend').click(); } });
+    $('#askSend').onclick = async () => {
+      const text = $('#askIn').value.trim(); if (!text) return;
+      const last = log1.filter(m => m.who === 'ai').pop(), lastMe = log1.filter(m => m.who === 'me').pop();
+      log1.push({ who: 'me', text }); $('#askIn').value = ''; draw();
+      $('#askSend').disabled = true;
+      busy('Friday가 확인하고 있습니다…', '보통 5~10초');
+      try {
+        const body = { kind: 'help', text, guide: helpGuide().slice(0, 19000), prev: last && lastMe ? ('질문: ' + lastMe.text + '\n답: ' + last.text).slice(0, 1500) : '' };
+        let data;
+        if (store.local) { if (!window.TEST_HELP) throw new Error('시험 모드에서는 묻기를 쓸 수 없습니다'); data = window.TEST_HELP(body); }
+        else {
+          const r = await store.sb.functions.invoke('read-photo', { body });
+          if (r.error) { let j = null; if (r.error.context && r.error.context.json) { try { j = await r.error.context.json(); } catch (z) { /* 무시 */ } } throw new Error((j && (j.message || j.error)) || r.error.message); }
+          data = r.data; if (!data || !data.ok) throw new Error((data && (data.message || data.error)) || '알 수 없는 오류');
+        }
+        const plan = data.plan || {};
+        const m = { who: 'ai', text: plan.reply || '', go: GO[plan.go] ? plan.go : '', feedback: plan.feedback || '', ask: text };
+        log1.push(m);
+        m.cid = store.chatAdd({ type: 'help', month: monthKey(), q: text, reply: m.text, plan, krw: data.usage ? data.usage.krw : null }).catch(() => null);
+      } catch (e) {
+        log1.push({ who: 'ai', text: '처리하지 못했습니다: ' + e.message });
+        store.chatAdd({ type: 'help', month: monthKey(), q: text, error: String(e.message || e) }).catch(() => {});
+      } finally { idle(); $('#askSend').disabled = false; draw(); }
+    };
+    el.addEventListener('click', async e => {
+      const g = e.target.closest('[data-go]'), f = e.target.closest('[data-fb]');
+      if (g) {
+        const m = log1.find(x => x.go === g.dataset.go && x.cid);
+        if (m) m.cid.then(id => id && store.chatMark(id, { applied: true, applied_at: new Date().toISOString() })).catch(() => {});
+        el.remove(); goTo(g.dataset.go);
+      } else if (f) {
+        const m = log1[Number(f.dataset.fb)]; if (!m || m.fbSent) return;
+        f.disabled = true;
+        if (await sendFeedback(S.tab === 'AN' ? 'AN' : 'RN', [], '[Friday에게 묻기 · 없는 기능] ' + m.feedback + '\n(원문: ' + m.ask + ')', null)) {
+          m.fbSent = true; toast('관리자에게 보냈습니다.');
+          if (m.cid) m.cid.then(id => id && store.chatMark(id, { fb_sent: true })).catch(() => {});
+        } else f.disabled = false;
         document.body.appendChild(el); draw();
       }
     });
