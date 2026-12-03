@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>원티드 신청</title>
+<link rel="manifest" href="wish.webmanifest">
+<meta name="theme-color" content="#e0457b">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="원티드">
+<script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 <style>
   :root { --bg: #fff5f9; --panel: #ffffff; --ink: #3a2530; --muted: #8a6b78; --line: #f3cfdd;
     --accent: #e0457b; --accent-d: #c2336a; --soft: #fde4ee; --danger: #c62828; }
@@ -54,8 +60,9 @@
 
   <form id="form" class="hidden" autocomplete="off">
     <div class="card">
-      <label class="f" for="name">이름</label>
-      <input type="text" id="name" maxlength="40" placeholder="예: 김지현 (계급 없이 이름만)">
+      <label class="f" for="pick">이름</label>
+      <select id="pick" class="hidden"></select>
+      <input type="text" id="name" maxlength="40" placeholder="예: 김지현 (계급 없이 이름만)" style="margin-top:6px">
       <div class="note" style="margin-top:6px">한 번에 여러 날짜를 낼 수 있습니다. 다시 내면 담당자가 마지막 것을 확인합니다.</div>
     </div>
 
@@ -141,10 +148,43 @@
   addItem();
   $('#form').classList.remove('hidden');
 
+  // 이름 고르기 목록: 담당자가 [원티드 링크 만들기]로 올린 그 달 명단 (없으면 직접 쓰기)
+  const OTHER = '__other__';
+  let picking = false;
+  function showNames(list) {
+    list = (list || []).filter(x => x && x.name);
+    if (!list.length) return;
+    picking = true;
+    const grp = t => list.filter(x => (x.type || '') === t);
+    const types = Array.from(new Set(list.map(x => x.type || '')));
+    $('#pick').innerHTML = '<option value="">이름을 고르세요</option>' +
+      types.map(t => '<optgroup label="' + (t || '명단') + '">' + grp(t).map(x => '<option>' + x.name.replace(/[<&"]/g, '') + '</option>').join('') + '</optgroup>').join('') +
+      '<option value="' + OTHER + '">명단에 없음 (직접 쓰기)</option>';
+    $('#pick').classList.remove('hidden');
+    $('#name').classList.add('hidden');
+  }
+  $('#pick').onchange = () => {
+    const other = $('#pick').value === OTHER;
+    $('#name').classList.toggle('hidden', !other);
+    if (other) $('#name').focus();
+  };
+  (async () => {
+    try {
+      if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
+        const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+        const { data } = await sb.from('roster_wish_names').select('names').eq('month', m).maybeSingle();
+        showNames(data && data.names);
+      } else {
+        showNames(JSON.parse(localStorage.getItem('afch-roster:names:' + m) || 'null'));
+      }
+    } catch (e) { /* 목록이 없으면 직접 쓰기 */ }
+  })();
+
   function collect() {
     const errs = [];
-    const name = $('#name').value.trim();
-    if (!name) errs.push('이름을 적어 주세요.');
+    const pv = picking ? $('#pick').value : OTHER;
+    const name = pv === OTHER ? $('#name').value.trim() : pv;
+    if (!name) errs.push(picking ? '이름을 골라 주세요.' : '이름을 적어 주세요.');
     const items = [];
     $('#items').querySelectorAll('.item').forEach((el, i) => {
       const day = Number(el.querySelector('[data-f=day]').value);
