@@ -47,6 +47,12 @@
   table.rank { border-collapse: collapse; font-size: 13px; width: 100%; }
   table.rank td { padding: 3px 6px; border-bottom: 1px solid var(--soft); }
   .hidden { display: none !important; }
+  /* 위쪽 두 탭: 신청하기 / 모두의 원티드 */
+  .vtabs { display: flex; gap: 0; margin: 0 0 12px; background: #fff; border: 1px solid #f1cfdc; border-radius: 12px; padding: 4px; position: sticky; top: 6px; z-index: 5; }
+  .vtabs button { flex: 1; border: 0; background: transparent; border-radius: 9px; padding: 10px 6px; font-weight: 700; color: #8a6b78; }
+  .vtabs button.on { background: #e0457b; color: #fff; }
+  .vtabs #vtCount { font-weight: 400; font-size: 12px; }
+  .view-off { display: none !important; }
   /* 모두의 원티드 현황 */
   .bd-tabs { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
   .bd-tabs button { border: 1px solid #f1cfdc; background: #fff; border-radius: 14px; padding: 4px 12px; }
@@ -77,6 +83,11 @@
   <div class="top">
     <img src="mascot.png" alt="" onerror="this.onerror=null;this.src='mascot.svg'">
     <div><h1 id="title">원티드 신청</h1><div class="sub">국군수도병원 응급실 간호 근무표</div></div>
+  </div>
+
+  <div class="vtabs hidden" id="vtabs">
+    <button type="button" data-v="form" class="on">✏️ 신청하기</button>
+    <button type="button" data-v="board">👀 모두의 원티드 <span id="vtCount"></span></button>
   </div>
 
   <div id="bad" class="card hidden">링크가 올바르지 않습니다. 근무표 담당자에게 새 링크를 받아 주세요.</div>
@@ -121,6 +132,7 @@
     <h2 style="margin-top:10px">보냈습니다!</h2>
     <p class="note" id="okText"></p>
     <button type="button" id="again">하나 더 내기</button>
+    <button type="button" id="seeBoard" style="margin-left:6px">모두의 원티드 보기</button>
   </div>
 
   <div id="board" class="card hidden">
@@ -217,7 +229,18 @@
   // ---------- 모두의 원티드 현황 (이름·날짜·근무·순위·사유·하고 싶은 말 전부 공개) ----------
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const WARN = { RN: 3, AN: 2 };     // 같은 날 휴무 희망이 이 수 이상이면 ⚠
-  let BOARD = [], bdTab = '';
+  let BOARD = [], bdTab = '', view = '';
+  // 위쪽 탭: 신청하기 ↔ 모두의 원티드 (현황 공개 설정이 있을 때만 보임)
+  function setView(v) {
+    view = v;
+    $('#vtabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    ['#form', '#ok'].forEach(s => $(s).classList.toggle('view-off', v !== 'form'));
+    $('#board').classList.toggle('view-off', v !== 'board');
+    if (v === 'board') loadBoard();
+    window.scrollTo(0, 0);
+  }
+  $('#vtabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b && b.dataset.v !== view) setView(b.dataset.v); });
+  $('#seeBoard').onclick = () => setView('board');
   const typeOf = n => { const x = NAMES.find(p => p.name === n); return x ? (x.type || '') : ''; };
   const isOff = r => r.kind === '희망' && /휴/.test(r.code);
   const myName = () => picking ? ($('#pick').value === OTHER ? $('#name').value.trim() : $('#pick').value) : $('#name').value.trim();
@@ -254,6 +277,8 @@
         Object.values(last).forEach(x => (x.items || []).forEach(i => BOARD.push({ name: String(x.name).trim(), day: +i.day, kind: i.kind || '희망', code: i.code || '', rank: +i.rank || 3, note: i.note || '', memo: x.memo || '', at: x.at })));
       }
       $('#board').classList.remove('hidden');
+      $('#vtabs').classList.remove('hidden');
+      if (!view) setView(location.hash === '#board' ? 'board' : 'form');
       drawBoard();
     } catch (e) { /* 현황 공개 설정(wish_board.sql)이 아직 없으면 숨김 */ }
   }
@@ -266,6 +291,7 @@
     const people = Array.from(new Set(rows.map(r => r.name)));
     const total = bdTab ? NAMES.filter(x => x.type === bdTab).length : NAMES.length;
     $('#bdSum').textContent = '· ' + people.length + '명 제출' + (total ? ' / ' + total + '명' : '');
+    $('#vtCount').textContent = '(' + new Set(BOARD.map(r => r.name)).size + '명)';
     const me = picking ? $('#pick').value : $('#name').value.trim();
     const byDay = {};
     rows.forEach(r => { (byDay[r.day] = byDay[r.day] || []).push(r); });
