@@ -845,7 +845,27 @@
   const SEEN = 'afch-wish:chatSeen', CNAME = 'afch-wish:chatName';
   const st = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v); } catch (e) { return ''; } };
   const myId = Math.random().toString(36).slice(2, 10);
-  const who = () => String((window.AFCH_WHO && window.AFCH_WHO()) || st('afch-wish:me') || st(CNAME) || '').trim();
+  // 이 브라우저의 기기 번호 (글마다 담당자에게만 남음)
+  let dev = st('afch-wish:dev');
+  if (!/^[a-z0-9]{8,32}$/.test(dev)) { dev = (Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).replace(/[^a-z0-9]/g, '').slice(0, 16); st('afch-wish:dev', dev); }
+  // 이름은 공개된 명단(최근 두 달)에 있는 것만
+  let LIST = [];
+  const onList = n => !!n && LIST.indexOf(n) >= 0;
+  const who = () => {
+    const c = [window.AFCH_WHO && window.AFCH_WHO(), st('afch-wish:me'), st(CNAME)].map(x => String(x || '').trim());
+    return c.find(onList) || (LIST.length ? '' : c.find(Boolean) || '');
+  };
+  async function loadNames() {
+    let rows = [];
+    try {
+      if (LIVE) { const r = await sb.from('roster_wish_names').select('month,names').order('month', { ascending: false }).limit(2); rows = r.data || []; }
+      else for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i), x = k && k.match(/^afch-roster:names:(\d{4}-\d{2})$/); if (x) rows.push({ month: x[1], names: JSON.parse(localStorage.getItem(k)) || [] }); }
+    } catch (e) { rows = []; }
+    const s = {}; rows.forEach(r => (r.names || []).forEach(p => { const n = typeof p === 'string' ? p : p && p.name; if (n) s[n] = 1; }));
+    LIST = Object.keys(s).sort((a, b) => a.replace(/^\S+\s/, '').localeCompare(b.replace(/^\S+\s/, '')));
+    const sel = $('#chName');
+    if (sel) sel.innerHTML = '<option value="">내 이름을 고르세요</option>' + LIST.map(n => '<option' + (n === st(CNAME) ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+  }
   let sb = null, ch = null, bc = null, msgs = [], others = {}, open = false, loaded = false, lastSend = 0;
 
   // ---- 화면
@@ -856,9 +876,10 @@
   const box = document.createElement('div'); box.id = 'chatBox'; box.className = 'hidden';
   box.innerHTML = '<div class="ch-h"><b>💬 같이 이야기하기</b><span class="note" id="chOn"></span><button type="button" id="chX" style="padding:4px 10px">✕</button></div>' +
     '<div id="chatList"><p class="note">불러오는 중…</p></div>' +
-    '<div class="ch-f"><div id="chNameRow" class="hidden" style="margin-bottom:6px"><input type="text" id="chName" maxlength="20" placeholder="내 이름 (위 신청하기에서 고르면 자동)"></div>' +
+    '<div class="ch-f"><div id="chNameRow" class="hidden" style="margin-bottom:6px"><select id="chName"><option value="">내 이름을 고르세요</option></select></div>' +
     '<div class="row"><textarea id="chText" maxlength="300" placeholder="예: 15일 휴무 저랑 바꾸실 분?"></textarea><button type="button" id="chSend" style="flex:0 0 auto;font-weight:700;color:var(--accent-d);border-color:var(--accent)">보내기</button></div>' +
-    '<div class="note" id="chOut" style="margin-top:4px">누구나 볼 수 있습니다. 이름은 각자 고른 것이라 본인 확인은 안 됩니다. 담당자가 글을 숨길 수 있어요.</div></div>';
+    '<div class="note" id="chOut" style="margin-top:4px"></div></div>';
+  const NOTICE = '🔒 누구나 볼 수 있는 대화방입니다. <b>작성한 기기 정보(기기 번호·인터넷 주소)가 담당자에게 기록</b>되며, 다른 사람 이름으로 쓰거나 비방하면 차단될 수 있습니다.';
   document.body.appendChild(box);
 
   const when = at => { const d = new Date(at); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); };
@@ -916,27 +937,31 @@
   async function send() {
     const text = $('#chText').value.trim(); let name = who();
     if (!name) { name = $('#chName').value.trim(); if (name) st(CNAME, name); }
-    if (!name) { $('#chNameRow').classList.remove('hidden'); $('#chName').focus(); $('#chOut').textContent = '이름을 먼저 적어 주세요 (위 신청하기에서 이름을 고르면 자동으로 들어갑니다).'; return; }
-    if (/담당자/.test(name)) { $('#chOut').textContent = '"담당자"라는 이름은 쓸 수 없습니다.'; return; }
+    if (!name) { $('#chNameRow').classList.remove('hidden'); $('#chName').focus(); $('#chOut').innerHTML = '<b>내 이름을 먼저 고르세요.</b> (명단에 있는 이름만 쓸 수 있습니다)'; return; }
+    if (/담당자/.test(name) || (LIST.length && !onList(name))) { $('#chOut').textContent = '명단에 있는 이름만 쓸 수 있습니다.'; return; }
     if (!text) return;
     if (Date.now() - lastSend < 3000) { $('#chOut').textContent = '조금 천천히 보내 주세요.'; return; }
     const b = $('#chSend'); b.disabled = true;
     try {
       let row;
       if (LIVE) {
-        const { data, error } = await sb.from('roster_wish_chat').insert({ name, text }).select('id,at,name,text').single();
+        const { data, error } = await sb.from('roster_wish_chat').insert({ name, text, dev }).select('id,at,name,text').single();
         if (error) throw error; row = data;
         if (ch) ch.send({ type: 'broadcast', event: 'chat', payload: row }).catch(() => {});
       } else {
-        const l = localList(); row = { id: Date.now(), at: new Date().toISOString(), name, text, hidden: false }; l.push(row);
+        const l = localList(); row = { id: Date.now(), at: new Date().toISOString(), name, text, hidden: false, dev, ip: '(시험)' }; l.push(row);
         localStorage.setItem('afch-roster:wishchat', JSON.stringify(l.slice(-300)));
         if (bc) bc.postMessage({ k: 'chat', m: row });
       }
       lastSend = Date.now(); $('#chText').value = ''; $('#chNameRow').classList.add('hidden');
-      $('#chOut').textContent = '누구나 볼 수 있습니다. 이름은 각자 고른 것이라 본인 확인은 안 됩니다. 담당자가 글을 숨길 수 있어요.';
+      $('#chOut').innerHTML = NOTICE;
       add(row); retrack();
     } catch (e) {
-      $('#chOut').textContent = /relation|does not exist|schema cache/i.test(e.message || '') ? '채팅이 아직 준비되지 않았습니다 (담당자에게 알려 주세요).' : '보내지 못했습니다: ' + (e.message || e);
+      const m = String(e.message || e);
+      $('#chOut').textContent = /blocked/.test(m) ? '이 기기에서는 채팅을 쓸 수 없습니다. 담당자에게 문의해 주세요.'
+        : /name not on list/.test(m) ? '명단에 있는 이름만 쓸 수 있습니다. 이름을 다시 골라 주세요.'
+        : /relation|does not exist|schema cache/i.test(m) ? '채팅이 아직 준비되지 않았습니다 (담당자에게 알려 주세요).' : '보내지 못했습니다: ' + m;
+      if (/name not on list/.test(m)) { st(CNAME, ''); $('#chNameRow').classList.remove('hidden'); }
     } finally { b.disabled = false; }
   }
 
@@ -976,6 +1001,8 @@
   // ---- 열고 닫기
   async function show() {
     open = true; box.classList.remove('hidden'); btn.classList.add('hidden');
+    $('#chOut').innerHTML = NOTICE;
+    if (!LIST.length) await loadNames();
     if (!who()) $('#chNameRow').classList.remove('hidden'); else $('#chNameRow').classList.add('hidden');
     try { await load(); drawList(); markSeen(); } catch (e) {
       $('#chatList').innerHTML = '<p class="note">' + (/relation|does not exist|schema cache/i.test(e.message || '') ? '채팅이 아직 준비되지 않았습니다.' : '불러오지 못했습니다: ' + esc(e.message || e)) + '</p>';
@@ -986,6 +1013,7 @@
   whoBox.addEventListener('click', e => { if (e.target.closest('[data-chat]')) show(); });
   $('#chX').onclick = hide;
   $('#chSend').onclick = send;
+  $('#chName').addEventListener('change', () => { st(CNAME, $('#chName').value); retrack(); if (open) drawList(); });
   $('#chText').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   window.addEventListener('afch-who', retrack);
   document.addEventListener('change', e => { if (e.target && e.target.id === 'rsMe') retrack(); });
@@ -993,6 +1021,8 @@
 
   setTimeout(() => {
     try { connect(); } catch (e) { /* 실시간 없이도 채팅은 됨 */ }
+    if (!sb && LIVE) sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false, storageKey: 'afch-wish-chat' } });
+    loadNames().then(() => { retrack(); });
     load().then(drawBtn).catch(() => {});
   }, 800);
 })();

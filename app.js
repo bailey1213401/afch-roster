@@ -83,6 +83,10 @@
         async chatSend(name, text) { const { data, error } = await sb.from('roster_wish_chat').insert({ name, text }).select('id,at,name,text').single(); if (error) throw error; return data; },
         async chatHide(id, by, v) { const { error } = await sb.from('roster_wish_chat').update({ hidden: v, hidden_by: v ? by : null }).eq('id', id); if (error) throw error; },
         async chatDelete(id) { const { error } = await sb.from('roster_wish_chat').delete().eq('id', id); if (error) throw error; },
+        // 채팅 차단 (wish_chat2.sql)
+        async blocks() { const { data, error } = await sb.from('roster_chat_block').select('*').order('id', { ascending: false }); if (error) throw error; return data; },
+        async block(kind, value, note, by) { const { error } = await sb.from('roster_chat_block').upsert({ kind, value, note, by }, { onConflict: 'kind,value' }); if (error) throw error; },
+        async unblock(id) { const { error } = await sb.from('roster_chat_block').delete().eq('id', id); if (error) throw error; },
         async inboxDone(id, by) { const { error } = await sb.from('roster_wish_inbox').update({ done: true, done_by: by }).eq('id', id); if (error) throw error; },
         async inboxDelete(id) { const { error } = await sb.from('roster_wish_inbox').delete().eq('id', id); if (error) throw error; },
         // 원티드 초기화·되돌리기 (wish_reset.sql)
@@ -173,6 +177,9 @@
       async chatSend(name, text) { const l = get('wishchat') || [], r = { id: Date.now(), at: new Date().toISOString(), name, text, hidden: false }; l.push(r); put('wishchat', l.slice(-300)); return r; },
       async chatHide(id, by, v) { const l = get('wishchat') || []; l.forEach(x => { if (x.id === id) { x.hidden = v; x.hidden_by = v ? by : null; } }); put('wishchat', l); },
       async chatDelete(id) { put('wishchat', (get('wishchat') || []).filter(x => x.id !== id)); },
+      async blocks() { return (get('chatblock') || []).slice().reverse(); },
+      async block(kind, value, note, by) { const l = (get('chatblock') || []).filter(x => !(x.kind === kind && x.value === value)); l.push({ id: Date.now(), at: new Date().toISOString(), kind, value, note, by }); put('chatblock', l); },
+      async unblock(id) { put('chatblock', (get('chatblock') || []).filter(x => x.id !== id)); },
       async inboxDone(id, by) { const l = get('inbox') || []; l.forEach(x => { if (x.id === id) { x.done = true; x.done_by = by; } }); put('inbox', l); },
       async inboxDelete(id) { put('inbox', (get('inbox') || []).filter(x => x.id !== id)); },
       async inboxDeleteMonth(month) { put('inbox', (get('inbox') || []).filter(x => x.month !== month)); },
@@ -764,7 +771,7 @@
     else if (act === 'wishReset') wishReset();
     else if (act === 'wishText') wishTextRead();
     else if (act === 'msgDone' || act === 'msgDel' || act === 'msgAll') msgAct(act, el.dataset.id, el.dataset.v);
-    else if (/^chat(All|Reload|Send|Hide|Del)$/.test(act)) chatAct(act, el.dataset.id, el.dataset.v);
+    else if (/^chat(All|Reload|Send|Hide|Del|Block|Unblock)$/.test(act)) chatAct(act, el.dataset.id, el.dataset.v, el);
     else if (act === 'wishUndo') wishUndo(el.dataset.key);
     else if (act === 'wishMiss') wishMiss(Number(el.dataset.i));
     else if (act === 'wishHit') wishHit(Number(el.dataset.i));
@@ -2047,6 +2054,17 @@
       sum.textContent = '준비 전'; box.innerHTML = '<p class="note">Supabase SQL Editor에서 <b>wish_chat.sql</b>을 한 번 돌려 주세요. (' + esc(e.message) + ')</p>'; return;
     }
     S.chats = list;
+    let blocks = []; try { blocks = await store.blocks(); } catch (e) { blocks = null; }   // wish_chat2.sql 전이면 null
+    S.blocks = blocks || [];
+    const isB = (k, v) => !!v && S.blocks.some(b => b.kind === k && b.value === v);
+    // 한 기기가 여러 이름으로 썼는지
+    const devNames = {};
+    list.forEach(x => { if (x.dev && !/담당자/.test(x.name)) (devNames[x.dev] = devNames[x.dev] || {})[x.name] = 1; });
+    const multi = d => d && devNames[d] && Object.keys(devNames[d]).length > 1 ? Object.keys(devNames[d]) : null;
+    const trace = x => /담당자/.test(x.name) ? '' : '<div class="note" style="font-size:11px">' +
+      (x.dev ? '기기 <code>' + esc(x.dev.slice(0, 6)) + '</code>' + (isB('dev', x.dev) ? ' <b class="lv-위반">차단됨</b>' : ' <button data-act="chatBlock" data-k="dev" data-id="' + x.id + '" style="padding:0 6px;font-size:11px">기기 차단</button>') : '기기 정보 없음') +
+      (x.ip ? ' · IP <code>' + esc(x.ip) + '</code>' + (isB('ip', x.ip) ? ' <b class="lv-위반">차단됨</b>' : ' <button data-act="chatBlock" data-k="ip" data-id="' + x.id + '" style="padding:0 6px;font-size:11px">IP 차단</button>') : '') +
+      (multi(x.dev) ? ' <b class="lv-주의">⚠ 이 기기로 쓴 이름: ' + esc(multi(x.dev).join(', ')) + '</b>' : '') + '</div>';
     const today = new Date().toDateString(), nToday = list.filter(x => new Date(x.at).toDateString() === today).length;
     sum.textContent = '오늘 ' + nToday + '개 · 최근 ' + list.length + '개' + (list.some(x => x.hidden) ? ' (숨긴 글 ' + list.filter(x => x.hidden).length + ')' : '');
     const when = x => new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -2056,16 +2074,21 @@
       '<div style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fffafc" id="chatScroll">' +
       (show.length ? show.map(x => '<div style="display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-bottom:1px dashed var(--line);' + (x.hidden ? 'opacity:.45' : '') + '">' +
         '<span class="note" style="flex:0 0 92px">' + esc(when(x)) + '</span><b style="flex:0 0 auto;' + (/담당자/.test(x.name) ? 'color:var(--accent-d)' : '') + '">' + esc(x.name) + '</b>' +
-        '<span style="flex:1;white-space:pre-wrap;word-break:break-word">' + esc(x.text) + (x.hidden ? ' <span class="note">(숨김' + (x.hidden_by ? ' · ' + esc(String(x.hidden_by).split('@')[0]) : '') + ')</span>' : '') + '</span>' +
+        '<span style="flex:1;white-space:pre-wrap;word-break:break-word">' + esc(x.text) + (x.hidden ? ' <span class="note">(숨김' + (x.hidden_by ? ' · ' + esc(String(x.hidden_by).split('@')[0]) : '') + ')</span>' : '') + trace(x) + '</span>' +
         '<span style="flex:0 0 auto;white-space:nowrap"><button data-act="chatHide" data-id="' + x.id + '" data-v="' + (x.hidden ? 0 : 1) + '">' + (x.hidden ? '다시 보이기' : '숨기기') + '</button> ' +
         '<button class="danger" data-act="chatDel" data-id="' + x.id + '">삭제</button></span></div>').join('') : '<p class="note">아직 글이 없습니다.</p>') + '</div>' +
       '<div class="bar" style="margin-top:8px"><input id="chatText" maxlength="300" placeholder="담당자로 한마디 (모두에게 보임)" style="flex:1 1 260px">' +
-      '<button class="primary" data-act="chatSend">담당자로 보내기</button><button data-act="chatReload">새로고침</button></div>';
+      '<button class="primary" data-act="chatSend">담당자로 보내기</button><button data-act="chatReload">새로고침</button></div>' +
+      (blocks === null ? '<p class="note" style="margin-top:8px">기기 기록·차단을 쓰려면 Supabase SQL Editor에서 <b>wish_chat2.sql</b>을 한 번 돌려 주세요.</p>'
+        : '<div style="margin-top:8px"><b>차단 목록</b> <span class="note">(차단된 기기·IP에서는 채팅 글을 못 씁니다. 같은 와이파이를 쓰는 사람은 IP가 같을 수 있으니 IP 차단은 조심)</span>' +
+          (S.blocks.length ? S.blocks.map(b => '<div class="bar" style="margin:4px 0"><span>' + (b.kind === 'dev' ? '기기 <code>' + esc(b.value.slice(0, 6)) + '</code>' : 'IP <code>' + esc(b.value) + '</code>') +
+            (b.note ? ' · ' + esc(b.note) : '') + ' <span class="note">' + esc(new Date(b.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })) + ' · ' + esc(String(b.by || '').split('@')[0]) + '</span></span>' +
+            '<button data-act="chatUnblock" data-id="' + b.id + '">차단 풀기</button></div>').join('') : ' <span class="note">없음</span>') + '</div>');
     const sc = $('#chatScroll'); if (sc) sc.scrollTop = sc.scrollHeight;
     const dt = $('#wishChat'); if (dt) dt.ontoggle = () => { S.chatOpen = dt.open; };
     const t = $('#chatText'); if (t) t.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); chatAct('chatSend'); } };
   }
-  async function chatAct(act, id, v) {
+  async function chatAct(act, id, v, el2) {
     const x = (S.chats || []).find(m => String(m.id) === String(id));
     try {
       if (act === 'chatAll') S.chatAll = true;
@@ -2078,6 +2101,14 @@
       } else if (act === 'chatHide' && x) {
         await store.chatHide(x.id, S.user, v === '1');
         if (v === '1') presWish('chatHide', { id: x.id }); else presWish('chat', { id: x.id, at: x.at, name: x.name, text: x.text });
+      } else if (act === 'chatBlock' && x) {
+        const k = el2.dataset.k, v = k === 'dev' ? x.dev : x.ip; if (!v) return;
+        const note = prompt((k === 'dev' ? '이 기기' : '이 IP(' + v + ')') + '에서 채팅을 못 쓰게 막습니다.\n' + (k === 'ip' ? '같은 와이파이를 쓰는 다른 사람도 막힐 수 있습니다.\n' : '') + '\n메모 (예: 비방 글):', x.name + ' 이름으로 쓴 글');
+        if (note === null) return;
+        await store.block(k, v, note.trim().slice(0, 100), S.user); toast('차단했습니다.');
+      } else if (act === 'chatUnblock') {
+        const b = (S.blocks || []).find(z => String(z.id) === String(id)); if (!b || !confirm('차단을 풀까요?')) return;
+        await store.unblock(b.id);
       } else if (act === 'chatDel' && x) {
         if (!confirm(x.name + ': "' + String(x.text).slice(0, 40) + '"\n\n이 글을 지울까요? 되돌릴 수 없습니다. (모두에게서 감추기만 하려면 [숨기기])')) return;
         await store.chatDelete(x.id); presWish('chatHide', { id: x.id });
