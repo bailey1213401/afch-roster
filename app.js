@@ -2385,7 +2385,8 @@
     h += card(P.done) + '<h2>④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작 ' + (P.done ? done(P.done) : '') + '</h2>' +
       '<p class="note">' + S.config.month + '월 근무표를 보관하고, ① 명단으로 ' + nm.replace(/^\d+년 /, '') + ' 빈 근무표를 만듭니다. 그다음 원티드 탭에서 받은 원티드를 표에 넣고 자동 편성을 돌리세요.</p>' +
       (P.done ? (can && P.done.from ? '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(P.done.from)) + ' 근무표로 되돌리기</button><span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(P.done.from)) + ' 표·원티드로 돌아갑니다. 지금 표는 [버전 기록]에 남겨 둡니다.</span></div>' : '') : '<button class="primary step" data-act="prepNewMonth"' + (ready && can ? '' : ' disabled') + '>' + nm + ' 근무표 시작</button>' +
-        (ready ? '' : ' <span class="note">①·③ 완료 표시가 있어야 누를 수 있습니다.</span>')) + '</div>';
+        (!can ? ' <span class="err">지금 로그인한 아이디(' + esc(S.user) + ')는 준비 담당자가 아니라서 누를 수 없습니다. 관리자 아이디로 로그인해 이 탭 맨 아래 [준비 담당자 지정]에 이 아이디를 넣으면 바로 눌립니다.</span>'
+          : ready ? '' : ' <span class="note">' + [!st.staff && '①', !st.prev && '③'].filter(Boolean).join('·') + ' 완료 표시가 있어야 누를 수 있습니다.</span>')) + '</div>';
     return h + (isAdmin() ? rolesCard() : '');
   }
 
