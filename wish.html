@@ -80,6 +80,21 @@
   .hint { display: none; margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
   .hint.on { display: block; background: #fff8e6; color: #7a4b00; }
   .hint.hot { display: block; background: #ffecec; color: #a31515; }
+  /* 📅 최신 근무표 (관리자가 공지한 표) */
+  .rs-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 8px; -webkit-overflow-scrolling: touch; }
+  table.rs { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+  table.rs th, table.rs td { border-right: 1px solid #f6dde7; border-bottom: 1px solid #f6dde7; padding: 3px 0; min-width: 26px; text-align: center; background: #fff; white-space: nowrap; }
+  table.rs thead th { position: sticky; top: 0; z-index: 2; background: #fff7fa; font-weight: 700; line-height: 1.2; }
+  table.rs thead th small { display: block; font-weight: 400; color: var(--muted); font-size: 10px; }
+  table.rs .hol, table.rs .hol small { color: #c62828; }
+  table.rs .nm { position: sticky; left: 0; z-index: 1; text-align: left; padding: 3px 6px; min-width: 64px; max-width: 90px; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+  table.rs thead th.nm { z-index: 3; }
+  table.rs tr.grp td { border-top: 2px solid #e8a9c0; }
+  table.rs tr.me td { background: #fde6ef; }
+  table.rs tr.me td.nm { color: var(--accent-d); }
+  table.rs td.c-N { color: #6a1b9a; font-weight: 700; }
+  table.rs td.c-off { color: #9e8a94; }
+  table.rs .today { box-shadow: inset 0 0 0 2px #e0457b; }
 </style>
 </head>
 <body>
@@ -92,6 +107,7 @@
   <div class="vtabs hidden" id="vtabs">
     <button type="button" data-v="form" class="on">✏️ 신청하기</button>
     <button type="button" data-v="board">👀 모두의 원티드 <span id="vtCount"></span></button>
+    <button type="button" data-v="roster" id="vtR" class="hidden">📅 근무표</button>
   </div>
 
   <div id="newer" class="card hidden"></div>
@@ -149,10 +165,96 @@
     <div id="bdList"></div>
     <button type="button" id="bdReload" style="margin-top:8px">새로고침</button>
   </div>
+
+  <div id="roster" class="card hidden view-off">
+    <h2 id="rsTitle">최신 근무표</h2>
+    <div class="note" id="rsAt" style="margin-bottom:8px"></div>
+    <div class="row" style="margin-bottom:6px">
+      <div class="bd-tabs" id="rsTabs" style="margin:0;flex:0 0 auto"></div>
+      <select id="rsMe" style="flex:1 1 140px"></select>
+    </div>
+    <div class="note" id="rsMine" style="margin-bottom:6px"></div>
+    <div class="rs-wrap"><table class="rs" id="rsTable"></table></div>
+    <div class="note" style="margin-top:6px">표를 손가락으로 좌우로 밀어 보세요. 담당자가 공지한 최종본만 보입니다.</div>
+  </div>
 </div>
 
 <script src="vendor/supabase.min.js"></script>
 <script src="config.js"></script>
+<script>
+// 📅 최신 근무표: 관리자가 [📢 공지하기]로 올린 가장 최근 달의 RN·AN 표 (roster_notice)
+(function () {
+  'use strict';
+  const CFG = window.APP_CONFIG || {};
+  const $ = s => document.querySelector(s);
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const ME_KEY = 'afch-wish:me';
+  let N = [], tab = '', me = localStorage.getItem(ME_KEY) || '';
+  async function fetchN() {
+    let rows = [];
+    if (LIVE) {
+      const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+      const { data, error } = await sb.from('roster_notice').select('month,type,data,at').order('month', { ascending: false }).limit(6);
+      if (error) return [];
+      rows = data || [];
+    } else {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && /^afch-roster:notice:/.test(k)) { try { const v = JSON.parse(localStorage.getItem(k)); if (v && v.month) rows.push(v); } catch (e) { /* 무시 */ } }
+      }
+    }
+    if (!rows.length) return [];
+    const top = rows.map(r => r.month).sort().pop();
+    return rows.filter(r => r.month === top && r.data && Array.isArray(r.data.staff)).sort((a, b) => (a.type < b.type ? 1 : -1));   // RN 먼저
+  }
+  const offLike = c => /^(휴|정|정A|정P|청|공|포)$/.test(c);
+  function draw() {
+    if (!N.length) return;
+    if (!N.some(r => r.type === tab)) tab = (N.find(r => r.data.staff.some(p => p.n === me)) || N[0]).type;
+    const cur = N.find(r => r.type === tab), d = cur.data;
+    const Y = +cur.month.slice(0, 4), M = +cur.month.slice(5);
+    const at = new Date(cur.at);
+    $('#rsTitle').textContent = M + '월 최신 근무표';
+    $('#rsAt').textContent = '공지 ' + (at.getMonth() + 1) + '/' + at.getDate() + ' ' + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') + ' · ' + tab + ' ' + d.staff.length + '명';
+    $('#rsTabs').innerHTML = N.length > 1 ? N.map(r => '<button type="button" data-t="' + r.type + '"' + (r.type === tab ? ' class="on"' : '') + '>' + r.type + '</button>').join('') : '';
+    const all = [];
+    N.forEach(r => r.data.staff.forEach(p => { if (all.indexOf(p.n) < 0) all.push(p.n); }));
+    $('#rsMe').innerHTML = '<option value="">내 이름 고르면 내 줄 강조</option>' + all.map(n => '<option' + (n === me ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+    const now = new Date(), today = now.getFullYear() === Y && now.getMonth() + 1 === M ? now.getDate() : 0;
+    let h = '<thead><tr><th class="nm">이름</th>' + d.days.map(x => '<th class="' + (x.h ? 'hol' : '') + (x.d === today ? ' today' : '') + '">' + x.d + '<small>' + WD[x.w] + '</small></th>').join('') + '</tr></thead><tbody>';
+    let last = null;
+    d.staff.forEach(p => {
+      h += '<tr class="' + (last !== null && p.g !== last ? 'grp ' : '') + (p.n === me ? 'me' : '') + '"><td class="nm" title="' + esc(p.n) + '">' + esc(p.n) + '</td>' +
+        d.days.map((x, i) => { const c = p.c[i] || ''; return '<td class="' + (c === 'N' ? 'c-N' : offLike(c) ? 'c-off' : '') + (x.d === today ? ' today' : '') + '">' + esc(c) + '</td>'; }).join('') + '</tr>';
+      last = p.g;
+    });
+    $('#rsTable').innerHTML = h + '</tbody>';
+    const mine = d.staff.find(p => p.n === me);
+    $('#rsMine').innerHTML = mine ? '<b>' + esc(me) + '</b> · N ' + mine.c.filter(c => c === 'N').length + '번 · 휴무 ' +
+      mine.c.map((c, i) => (offLike(c) ? d.days[i].d : 0)).filter(Boolean).join(', ') + '일' : '';
+  }
+  $('#rsTabs').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { tab = b.dataset.t; draw(); } });
+  $('#rsMe').addEventListener('change', () => { me = $('#rsMe').value; tab = ''; try { localStorage.setItem(ME_KEY, me); } catch (e) { /* 무시 */ } draw(); });
+  window.AFCH_ROSTER = {
+    show(on) { $('#roster').classList.toggle('view-off', !on); if (on) draw(); },
+    setMe(n) { if (n && N.some(r => r.data.staff.some(p => p.n === n))) { me = n; tab = ''; try { localStorage.setItem(ME_KEY, me); } catch (e) { /* 무시 */ } draw(); } },
+  };
+  fetchN().then(list => {
+    N = list; if (!N.length) return;
+    $('#vtR').classList.remove('hidden'); $('#vtabs').classList.remove('hidden'); $('#roster').classList.remove('hidden');
+    draw();
+    const hasMonth = !!new URLSearchParams(location.search).get('m');
+    if (!hasMonth) {   // 열린 달이 없을 때: 근무표만
+      $('#roster').classList.remove('view-off');
+      $('#vtabs').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === 'roster'); if (b.dataset.v !== 'roster') b.classList.add('hidden'); });
+      return;
+    }
+    if (location.hash === '#roster' && window.AFCH_SETVIEW) window.AFCH_SETVIEW('roster');
+  }).catch(() => {});
+})();
+</script>
 <script>
 (function () {
   'use strict';
@@ -247,7 +349,7 @@
       box.className = 'dl closed';
       $('#form').classList.add('hidden'); $('#ok').classList.add('hidden');
       $('#vtabs [data-v=form]').classList.add('hidden');
-      setView('board');
+      if (view !== 'roster') setView('board');
     }
     box.classList.remove('hidden');
     clearTimeout(dlTimer);
@@ -310,9 +412,12 @@
     $('#vtabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     ['#form', '#ok'].forEach(s => $(s).classList.toggle('view-off', v !== 'form'));
     $('#board').classList.toggle('view-off', v !== 'board');
+    $('#dl').classList.toggle('view-off', v === 'roster');
+    if (window.AFCH_ROSTER) window.AFCH_ROSTER.show(v === 'roster');
     if (v === 'board') loadBoard();
     window.scrollTo(0, 0);
   }
+  window.AFCH_SETVIEW = setView;
   $('#vtabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b && b.dataset.v !== view) setView(b.dataset.v); });
   $('#seeBoard').onclick = () => setView('board');
   const typeOf = n => { const x = NAMES.find(p => p.name === n); return x ? (x.type || '') : ''; };
@@ -352,7 +457,7 @@
       }
       $('#board').classList.remove('hidden');
       $('#vtabs').classList.remove('hidden');
-      if (!view) setView(location.hash === '#board' ? 'board' : 'form');
+      if (!view) setView(location.hash === '#board' ? 'board' : location.hash === '#roster' && !$('#roster').classList.contains('hidden') ? 'roster' : OPEN ? 'form' : 'board');
       drawBoard();
     } catch (e) { /* 현황 공개 설정(wish_board.sql)이 아직 없으면 숨김 */ }
   }
@@ -394,7 +499,7 @@
   }
   $('#bdTabs').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { bdTab = b.dataset.t; drawBoard(); } });
   $('#bdReload').onclick = loadBoard;
-  $('#pick').addEventListener('change', () => { drawBoard(); itemHints(); });
+  $('#pick').addEventListener('change', () => { drawBoard(); itemHints(); if (window.AFCH_ROSTER) window.AFCH_ROSTER.setMe(myName()); });
   $('#name').addEventListener('input', itemHints);
   loadBoard();
 

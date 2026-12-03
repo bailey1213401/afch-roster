@@ -96,6 +96,16 @@
           const { data, error } = await sb.from('roster_ai_chat').select('*').order('id', { ascending: false }).limit(n);
           if (error) throw error; return data;
         },
+        // 최신 근무표 공지 (roster_notice.sql). 원티드 페이지에서 누구나 봄
+        async noticeGet(month) {
+          const { data, error } = await sb.from('roster_notice').select('type,at,by').eq('month', month);
+          if (error) throw error; return data || [];
+        },
+        async noticeSet(month, type, data, by) {
+          const { error } = await sb.from('roster_notice').upsert({ month, type, data, at: new Date().toISOString(), by });
+          if (error) throw error;
+        },
+        async noticeDel(month, type) { const { error } = await sb.from('roster_notice').delete().eq('month', month).eq('type', type); if (error) throw error; },
       };
     }
     const P = 'afch-roster:';
@@ -147,6 +157,9 @@
       async chatAdd(row) { const l = get('chat') || []; const id = Date.now(); l.unshift(Object.assign({ id, at: new Date().toISOString(), by: '시험 모드', applied: false, fb_sent: false }, row)); put('chat', l.slice(0, 500)); return id; },
       async chatMark(id, patch) { const l = get('chat') || []; l.forEach(x => { if (x.id === id) Object.assign(x, patch); }); put('chat', l); },
       async chatList(n) { return (get('chat') || []).slice(0, n); },
+      async noticeGet(month) { return TYPES.map(t => { const v = get('notice:' + month + ':' + t); return v && { type: t, at: v.at, by: v.by }; }).filter(Boolean); },
+      async noticeSet(month, type, data, by) { put('notice:' + month + ':' + type, { month, type, data, at: new Date().toISOString(), by }); },
+      async noticeDel(month, type) { localStorage.removeItem(P + 'notice:' + month + ':' + type); },
     };
   }
   const store = makeStore();
@@ -533,6 +546,7 @@
       '<button data-act="paste" data-type="' + type + '" title="엑셀에서 복사한 표나, 사진을 Claude가 읽어 준 글자를 붙여 넣어 한 번에 입력">붙여넣기로 입력</button>' +
       '<button data-act="photo" data-type="' + type + '" title="고친 근무표 사진을 올리면 Friday가 읽어 바뀌는 칸을 보여 줍니다">📷 사진으로 입력</button>' +
       '<button data-act="xlsx">xlsx 내려받기</button>' +
+      (isAdmin() ? '<button data-act="notice" data-type="' + type + '" title="지금 표를 원티드 신청 화면의 [📅 근무표]에 올립니다">📢 공지하기</button>' : '') +
       '<span class="sp"></span>' +
       (found ? '<span><span class="lv-위반">위반 ' + hardN + '</span> · <span class="lv-주의">주의 ' + warnN + '</span></span>' : '<span class="note">규칙 검사를 누르면 문제 칸에 빨간 테두리가 생깁니다</span>') +
       '</div>';
@@ -694,6 +708,7 @@
     else if (act === 'photo') photoDialog(type, el.dataset.what);
     else if (/^(prep|role)/.test(act)) prepAction(act, el);
     else if (act === 'xlsx') exportXlsx();
+    else if (act === 'notice') noticeDialog(type);
     else if (act === 'checkAll') { TYPES.forEach(runCheck); render(); }
     else if (act === 'goto') { S.tab = el.dataset.type; render(); }
     else if (act === 'addWish') { S.wishes.push({ name: '', day: '', kind: '희망', code: '휴', rank: 3, note: '' }); markDirty('wishes'); render(); }
@@ -1370,6 +1385,7 @@
     paste: { tab: 'RN', sel: '[data-act="paste"]', label: '근무표 > [붙여넣기로 입력] (엑셀 표 한 번에 넣기)' },
     photo: { tab: 'RN', sel: '[data-act="photo"]', label: '근무표 > [📷 사진으로 입력] (고친 근무표 사진을 Friday가 읽어 바뀌는 칸 미리 보기 → 넣기, 또는 관리자 메일로)' },
     xlsx: { tab: 'RN', sel: '[data-act="xlsx"]', label: '근무표 > [xlsx 내려받기] (파일 받기, 메일 보내기 — 받는 주소 바꿀 수 있음)' },
+    notice: { tab: 'RN', sel: '[data-act="notice"]', label: '근무표 > [📢 공지하기] (관리자만. 지금 표를 원티드 신청 화면 [📅 근무표]에 올림 · 공지 내리기 · 링크 복사. 고친 뒤엔 다시 공지해야 보임)' },
     checkTab: { tab: 'check', sel: '#tabs [data-tab="check"]', label: '검사결과 탭 (RN·AN 문제 한눈에)' },
     wish: { tab: 'wish', sel: '#view .card', label: '원티드 탭 > 원티드 받기 (링크 복사·단톡방 문구·받은 원티드 [표에 넣기])' },
     wishTable: { tab: 'wish', sel: '#wishTable', label: '원티드 탭 > 원티드 표 (자동 편성이 쓰는 희망·금지)' },
@@ -1507,6 +1523,68 @@
       img.src = url;
     });
   }
+  // 📢 공지하기: 지금 표(이름·코드)를 원티드 신청 화면 [📅 근무표]에 올림. 공지 뒤에 고친 것은 다시 공지해야 보임
+  const noticeLink = () => new URL('wish.html#roster', location.href).href;
+  function noticeData(type) {
+    const days = monthDays();
+    return {
+      month: monthKey(), type,
+      days: days.map(x => ({ d: x.day, w: x.weekday, h: x.holiday ? 1 : 0 })),
+      staff: S.rosters[type].staff.filter(p => p.name).map(p => ({ g: p.group || '', n: p.name, r: p.role || '', c: days.map((x, d) => p.codes[d] || '') })),
+    };
+  }
+  async function noticeDialog(type) {
+    closePicker();
+    const mk = monthKey(), ym = S.config.month + '월';
+    const when = at => { const d = new Date(at); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    document.body.appendChild(el);
+    const draw = async () => {
+      let rows = [], err = '';
+      try { rows = await store.noticeGet(mk); } catch (e) { err = /roster_notice|relation|schema/i.test(String(e.message)) ? '공지 표가 아직 없습니다. roster_notice.sql을 먼저 돌려 주세요.' : e.message; }
+      const st = t => { const r = rows.find(x => x.type === t); return r ? '<b style="color:#2e7d32">공지 중</b> · ' + when(r.at) + (r.by ? ' · ' + esc(r.by) : '') : '<span class="note">공지 안 함</span>'; };
+      el.innerHTML = '<div class="box" style="text-align:left;width:min(460px,94vw)">' +
+        '<h2 style="margin:0 0 6px;font-size:16px">📢 ' + ym + ' 근무표 공지하기</h2>' +
+        '<p class="note" style="margin:0 0 10px">지금 보이는 표(이름·근무 코드)를 원티드 신청 화면의 <b>[📅 근무표]</b>에 올립니다. 로그인 없이 링크만 있으면 볼 수 있습니다.<br>' +
+        '공지한 뒤에 표를 고치면 <b>다시 공지해야</b> 바뀝니다. 고치는 중인 표는 보이지 않습니다.</p>' +
+        TYPES.map(t => '<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" data-t="' + t + '"' + (t === type ? ' checked' : '') + '> <b style="min-width:28px">' + t + '</b> ' + st(t) + '</label>').join('') +
+        '<div class="err" id="ntErr">' + esc(err) + '</div>' +
+        '<div class="bar" style="margin:14px 0 0;justify-content:flex-end;flex-wrap:wrap">' +
+        '<button data-b="close">닫기</button>' +
+        (rows.length ? '<button data-b="link">링크 복사</button><button data-b="del">공지 내리기</button>' : '') +
+        '<button class="primary" data-b="pub"' + (err ? ' disabled' : '') + '>📢 지금 표로 공지</button></div></div>';
+    };
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      const act = b.dataset.b;
+      if (act === 'close') { el.remove(); return; }
+      if (act === 'link') { copyText(noticeLink(), '최신 근무표 링크를 복사했습니다.'); return; }
+      const ts = [...el.querySelectorAll('input[data-t]:checked')].map(x => x.dataset.t);
+      if (!ts.length) { $('#ntErr').textContent = 'RN·AN 중 하나 이상 골라 주세요.'; return; }
+      if (act === 'pub') {
+        const empty = ts.filter(t => !S.rosters[t].staff.some(p => p.name));
+        if (empty.length) { $('#ntErr').textContent = empty.join('·') + ' 표에 사람이 없습니다.'; return; }
+        if (!confirm(ym + ' ' + ts.join('·') + ' 근무표를 지금 모습으로 공지할까요?')) return;
+        busy('공지하는 중…');
+        try {
+          for (const t of ts) await store.noticeSet(mk, t, noticeData(t), S.user);
+          log(ts[0], ym + ' ' + ts.join('·') + ' 근무표 공지');
+          toast('공지했습니다. 원티드 화면 [📅 근무표]에 바로 보입니다.');
+        } catch (err) { $('#ntErr').textContent = '공지하지 못했습니다: ' + err.message; return; } finally { idle(); }
+        await draw();
+      } else if (act === 'del') {
+        if (!confirm(ym + ' ' + ts.join('·') + ' 공지를 내릴까요? 원티드 화면에서 안 보이게 됩니다.')) return;
+        busy('공지 내리는 중…');
+        try { for (const t of ts) await store.noticeDel(mk, t); log(ts[0], ym + ' ' + ts.join('·') + ' 근무표 공지 내림'); toast('공지를 내렸습니다.'); }
+        catch (err) { $('#ntErr').textContent = '내리지 못했습니다: ' + err.message; return; } finally { idle(); }
+        await draw();
+      }
+    });
+    el.innerHTML = '<div class="box">불러오는 중…</div>';
+    await draw();
+  }
+
   function photoDialog(type, what) {
     closePicker();
     const ym = String(S.config.year % 100) + '년 ' + S.config.month + '월';
