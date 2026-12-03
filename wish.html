@@ -132,6 +132,32 @@
   table.rs td.c-N { color: #6a1b9a; font-weight: 700; }
   table.rs td.c-off { color: #9e8a94; }
   table.rs .today { box-shadow: inset 0 0 0 2px #e0457b; }
+  /* ---- 넓은 화면: 갤럭시 폴드 펼침·태블릿 (700px~) — 글씨·달력 크게 ---- */
+  @media (min-width: 700px) {
+    html, body { font-size: 16px; }
+    .wrap { max-width: 880px; padding: 20px 24px; }
+    .top img { width: 76px; height: 76px; }
+    .top h1 { font-size: 24px; }
+    .cal { gap: 5px; }
+    .cal .d { height: 60px; }
+    .cal .d > b { font-size: 17px; }
+    .cal .d .mk { font-size: 11px; }
+    table.rs { font-size: 13px; }
+    table.rs th, table.rs td { min-width: 30px; }
+    table.rs .nm { max-width: 130px; min-width: 90px; }
+  }
+  /* ---- PC (1100px~): 왼쪽 신청서(1·2순위 달력 나란히) + 오른쪽 모두의 원티드 ---- */
+  @media (min-width: 1100px) {
+    .wrap { max-width: 1400px; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); column-gap: 22px; grid-auto-flow: row dense; align-items: start; }
+    .wrap > * { grid-column: 1 / -1; }
+    .wrap > #form, .wrap > #ok { grid-column: 1; }
+    .wrap > #board.side { grid-column: 2; position: sticky; top: 70px; max-height: calc(100vh - 86px); overflow: auto; }
+    #ranks { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+    #ranks > .card { margin-bottom: 0; }
+    #ranks { margin-bottom: 14px; }
+    .vtabs { max-width: 720px; }
+    .rs-wrap { max-height: 78vh; }
+  }
 </style>
 </head>
 <body>
@@ -646,17 +672,22 @@
   const WARN = { RN: 3, AN: 2 };     // 같은 날 휴무 희망이 이 수 이상이면 ⚠
   let BOARD = [], bdTab = '', view = '';
   // 위쪽 탭: 신청하기 ↔ 모두의 원티드 (현황 공개 설정이 있을 때만 보임)
-  function setView(v) {
+  // PC처럼 넓은 화면에서는 [신청하기] 옆(오른쪽)에 [모두의 원티드]를 같이 보여 줌
+  const WIDE = window.matchMedia ? matchMedia('(min-width: 1100px)') : { matches: false };
+  function setView(v, keepScroll) {
     view = v;
+    const side = WIDE.matches && v === 'form';
     $('#vtabs').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     ['#form', '#ok'].forEach(s => $(s).classList.toggle('view-off', v !== 'form'));
-    $('#board').classList.toggle('view-off', v !== 'board');
+    $('#board').classList.toggle('view-off', v !== 'board' && !side);
+    $('#board').classList.toggle('side', side);
     $('#dl').classList.toggle('view-off', v === 'roster');
     if (window.AFCH_ROSTER) window.AFCH_ROSTER.show(v === 'roster');
-    if (v === 'board') loadBoard();
-    window.scrollTo(0, 0);
+    if (v === 'board' || (side && !$('#board').dataset.loaded)) { $('#board').dataset.loaded = '1'; loadBoard(); }
+    if (!keepScroll) window.scrollTo(0, 0);
   }
   window.AFCH_SETVIEW = setView;
+  if (WIDE.addEventListener) WIDE.addEventListener('change', () => { if (view) setView(view, true); });
   let userView = false;
   $('#vtabs').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) userView = true; if (b && b.dataset.v !== view) setView(b.dataset.v); });
   $('#seeBoard').onclick = () => setView('board');
