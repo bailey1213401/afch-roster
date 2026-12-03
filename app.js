@@ -264,6 +264,29 @@
   window.addEventListener('beforeunload', e => { if (Object.values(S.dirty).some(Boolean)) { flush(); e.preventDefault(); e.returnValue = ''; } });
 
   // ---------------------------------------------------------------- 화면 공통
+  // 기다림 창: 해피너스가 통통 뛰고·갸웃거리고·손 흔들며 "작동 중"을 보여 줌 (index.html은 그대로, 여기서 끼워 넣음)
+  (function addBusyMascot() {
+    const st = document.createElement('style');
+    st.textContent = '#overlay{z-index:80}' +
+      '#overlay .box{min-width:240px}' +
+      '.bm-wrap{height:104px;display:flex;align-items:flex-end;justify-content:center;margin:-6px 0 6px}' +
+      '.bm-img{width:84px;height:84px;object-fit:contain;transform-origin:50% 100%;animation:bmMove 3.6s ease-in-out infinite}' +
+      '.bm-shadow{width:54px;height:8px;border-radius:50%;background:rgba(224,69,123,.18);margin:2px auto 8px;animation:bmShadow 3.6s ease-in-out infinite}' +
+      '.bm-dots span{display:inline-block;width:7px;height:7px;margin:0 3px;border-radius:50%;background:#e0457b;animation:bmDot 1.2s ease-in-out infinite}' +
+      '.bm-dots span:nth-child(2){animation-delay:.2s}.bm-dots span:nth-child(3){animation-delay:.4s}' +
+      // 0~33% 통통 두 번 · 33~66% 갸웃갸웃 · 66~100% 손 흔들듯 흔들기
+      '@keyframes bmMove{0%{transform:translateY(0) scale(1,1)}6%{transform:translateY(0) scale(1.08,.92)}11%{transform:translateY(-20px) scale(.96,1.04)}17%{transform:translateY(0) scale(1.06,.94)}' +
+      '22%{transform:translateY(-14px)}28%{transform:translateY(0) scale(1.04,.96)}33%{transform:translateY(0)}' +
+      '40%{transform:rotate(-12deg)}48%{transform:rotate(-12deg)}55%{transform:rotate(10deg)}62%{transform:rotate(10deg)}66%{transform:rotate(0)}' +
+      '70%{transform:rotate(-7deg)}74%{transform:rotate(7deg)}78%{transform:rotate(-7deg)}82%{transform:rotate(7deg)}86%{transform:rotate(-4deg)}90%,100%{transform:rotate(0)}}' +
+      '@keyframes bmShadow{0%,33%,100%{transform:scale(1);opacity:1}11%{transform:scale(.6);opacity:.5}22%{transform:scale(.75);opacity:.65}}' +
+      '@keyframes bmDot{0%,80%,100%{transform:translateY(0);opacity:.35}40%{transform:translateY(-6px);opacity:1}}' +
+      '@media (prefers-reduced-motion:reduce){.bm-img,.bm-shadow{animation:none}}';
+    document.head.appendChild(st);
+    const box = document.querySelector('#overlay .box'); if (!box) return;
+    box.insertAdjacentHTML('afterbegin', '<div class="bm-wrap"><img class="bm-img" src="mascot.png" alt="" onerror="this.onerror=null;this.src=\'mascot.svg\'"></div><div class="bm-shadow"></div>');
+    box.insertAdjacentHTML('beforeend', '<div class="bm-dots" style="margin-top:10px"><span></span><span></span><span></span></div>');
+  })();
   function busy(text, sub) { $('#overlayText').textContent = text; $('#overlaySub').textContent = sub || ''; $('#overlay').classList.remove('hidden'); }
   function idle() { $('#overlay').classList.add('hidden'); }
   function toast(msg) {
