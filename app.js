@@ -80,6 +80,13 @@
           const { error } = await sb.from('roster_wish_names').upsert({ month, names, updated_at: new Date().toISOString(), updated_by: by });
           if (error) throw error;
         },
+        // Friday 대화 기록 (ai_chat.sql)
+        async chatAdd(row) { const { data, error } = await sb.from('roster_ai_chat').insert(row).select('id'); if (error) throw error; return data[0].id; },
+        async chatMark(id, patch) { const { error } = await sb.from('roster_ai_chat').update(patch).eq('id', id); if (error) throw error; },
+        async chatList(n) {
+          const { data, error } = await sb.from('roster_ai_chat').select('*').order('id', { ascending: false }).limit(n);
+          if (error) throw error; return data;
+        },
       };
     }
     const P = 'afch-roster:';
@@ -123,6 +130,9 @@
       async inboxDone(id, by) { const l = get('inbox') || []; l.forEach(x => { if (x.id === id) { x.done = true; x.done_by = by; } }); put('inbox', l); },
       async inboxDelete(id) { put('inbox', (get('inbox') || []).filter(x => x.id !== id)); },
       async publishNames(month, names) { put('names:' + month, names); },
+      async chatAdd(row) { const l = get('chat') || []; const id = Date.now(); l.unshift(Object.assign({ id, at: new Date().toISOString(), by: '시험 모드', applied: false, fb_sent: false }, row)); put('chat', l.slice(0, 500)); return id; },
+      async chatMark(id, patch) { const l = get('chat') || []; l.forEach(x => { if (x.id === id) Object.assign(x, patch); }); put('chat', l); },
+      async chatList(n) { return (get('chat') || []).slice(0, n); },
     };
   }
   const store = makeStore();
@@ -263,12 +273,13 @@
 
   const TABS = [
     ['prep', '다음 달 준비'], ['RN', 'RN 근무표'], ['AN', 'AN 근무표'], ['check', '검사결과'], ['wish', '원티드'],
-    ['rules', '규칙·예외'], ['logic', '편성 로직'], ['settings', '설정'], ['ver', '버전 기록'], ['log', '변경 기록'], ['fb', '피드백'], ['help', '사용 설명서'],
+    ['rules', '규칙·예외'], ['logic', '편성 로직'], ['settings', '설정'], ['ver', '버전 기록'], ['log', '변경 기록'], ['fb', '피드백'], ['friday', 'Friday 기록'], ['help', '사용 설명서'],
   ];
 
   function render() {
     $('#monthLabel').textContent = S.config.year + '년 ' + S.config.month + '월';
-    $('#tabs').innerHTML = TABS.map(([k, l]) => '<button data-tab="' + k + '" class="' + (S.tab === k ? 'on' : '') + '">' + l +
+    if (S.tab === 'friday' && !isAdmin()) S.tab = 'RN';
+    $('#tabs').innerHTML = TABS.filter(([k]) => k !== 'friday' || isAdmin()).map(([k, l]) => '<button data-tab="' + k + '" class="' + (S.tab === k ? 'on' : '') + '">' + l +
       (k === 'fb' && S.fbOpen ? ' <span class="badge">' + S.fbOpen + '</span>' : '') +
       (k === 'prep' && prepOn() ? ' <span class="badge">진행 중</span>' : '') + '</button>').join('');
     const v = $('#view');
@@ -283,6 +294,7 @@
     else if (S.tab === 'help') v.innerHTML = helpView();
     else if (S.tab === 'ver') { v.innerHTML = '<div class="card">불러오는 중…</div>'; verView(); }
     else if (S.tab === 'fb') { v.innerHTML = '<div class="card">불러오는 중…</div>'; fbView(); }
+    else if (S.tab === 'friday') { v.innerHTML = '<div class="card">불러오는 중…</div>'; fridayView(); }
     renderAskBar();
     if (tour.on) placeTour();
   }
@@ -622,6 +634,9 @@
     else if (act === 'fbReload') fbView();
     else if (act === 'fbDone') fbSetDone(el.dataset.key, el.dataset.done === '1');
     else if (act === 'fbCopy') fbCopy();
+    else if (act === 'frReload') fridayView();
+    else if (act === 'frCopy') frCopy();
+    else if (act === 'frFilter') { S.frFilter = el.dataset.f || ''; fridayView(); }
     else if (act === 'fbJson') fbJson();
     else if (act === 'staff') staffEditor(type);
     else if (act === 'paste') pasteDialog(type);
@@ -814,6 +829,60 @@
       for (const x of open) { const r = await store.load(x.key).catch(() => null); if (r) full.push(r.value); }
       download('편성 피드백 ' + stamp() + '.json', new Blob([JSON.stringify({ format: 'afch-feedback-1', config: S.config, feedbacks: full }, null, 1)], { type: 'application/json' }));
     } finally { idle(); }
+  }
+
+  // ---------------------------------------------------------------- Friday 기록 (관리자용, ai_chat.sql)
+  const FR_FILTERS = [['', '전체'], ['applied', '넣음'], ['not', '안 넣음'], ['fb', '피드백 보냄'], ['err', '오류']];
+  function frState(x) { return x.error ? 'err' : x.applied ? 'applied' : 'not'; }
+  function frPlanText(p) {
+    if (!p) return '';
+    const out = [];
+    (p.cells || []).forEach(c => out.push(c.name + ' ' + c.day + '일 → ' + (c.code || '빈칸')));
+    (p.duty || []).forEach(r => out.push('일직 ' + r.name + ' 원칙 ' + r.base + ' 최대 ' + r.max));
+    (p.exceptions || []).forEach(r => out.push('예외 ' + r.name + ' ' + (r.from || '') + '~' + (r.to || '') + ' ' + (r.when || '매일') + ' ' + r.allowed));
+    (p.pairs || []).forEach(r => out.push('같이 근무 금지 ' + r.a + '·' + r.b));
+    return out.join(' / ');
+  }
+  function frText(x) {
+    return '■ ' + new Date(x.at).toLocaleString('ko-KR') + ' · ' + (x.by || '') + ' · ' + (x.type || '') + ' ' + (x.month || '') +
+      ' · ' + (x.error ? '오류' : x.applied ? '넣음' : '안 넣음') + (x.fb_sent ? ' · 피드백 보냄' : '') + '\n' +
+      '  요청: ' + x.q + '\n' + (x.error ? '  오류: ' + x.error : '  답: ' + (x.reply || '').replace(/\n/g, ' ') +
+      (frPlanText(x.plan) ? '\n  제안: ' + frPlanText(x.plan) : '') + (x.plan && x.plan.feedback ? '\n  못 하는 것: ' + x.plan.feedback : ''));
+  }
+  async function fridayView() {
+    try {
+      const l = await store.chatList(500);
+      S.frList = l;
+      if (S.tab !== 'friday') return;
+      const f = S.frFilter || '';
+      const shown = l.filter(x => !f || (f === 'fb' ? x.fb_sent : frState(x) === f));
+      const cnt = k => l.filter(x => !k || (k === 'fb' ? x.fb_sent : frState(x) === k)).length;
+      const krw = l.reduce((a, x) => a + (Number(x.krw) || 0), 0);
+      const people = new Set(l.map(x => x.by)).size;
+      const row = x => '<tr><td>' + esc(new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })) +
+        '<br><span class="note">' + esc(x.by || '') + '</span></td>' +
+        '<td>' + esc(x.type || '') + '<br><span class="note">' + esc(x.month || '') + '</span></td>' +
+        '<td><b>' + esc(x.q) + '</b><br>' + (x.error ? '<span class="err">오류: ' + esc(x.error) + '</span>'
+          : esc(x.reply || '').replace(/\n/g, '<br>') + (frPlanText(x.plan) ? '<div class="note">제안: ' + esc(frPlanText(x.plan)) + '</div>' : '') +
+            (x.plan && x.plan.feedback ? '<div class="note" style="color:#8a5a00">못 하는 것: ' + esc(x.plan.feedback) + '</div>' : '')) + '</td>' +
+        '<td style="white-space:nowrap">' + (x.error ? '<span class="lv-위반">오류</span>' : x.applied ? '<span style="color:#2e7d32">✓ 넣음</span>' : '<span class="note">안 넣음</span>') +
+        (x.fb_sent ? '<br><span class="note">피드백 보냄</span>' : '') + (x.krw ? '<br><span class="note">약 ' + Math.round(x.krw) + '원</span>' : '') + '</td></tr>';
+      $('#view').innerHTML = '<div class="card"><h2>Friday 기록 · ' + l.length + '건</h2>' +
+        '<p class="note">간호들이 💬 Friday에게 한 말과 Friday의 답입니다 (최근 500건, ' + people + '명 · 약 ' + Math.round(krw).toLocaleString() + '원). ' +
+        '<b>안 넣음</b>·<b>오류</b>·<b>못 하는 것</b>이 많은 요청이 편성 로직·Friday를 고칠 곳입니다. [보이는 것 복사]를 눌러 Claude에게 붙여넣으세요.</p>' +
+        '<div class="bar">' + FR_FILTERS.map(([k, t]) => '<button data-act="frFilter" data-f="' + k + '" class="' + (f === k ? 'primary' : '') + '">' + t + ' ' + cnt(k) + '</button>').join('') +
+        '<span class="sp"></span><button data-act="frReload">새로고침</button><button data-act="frCopy">보이는 것 복사</button></div>' +
+        (shown.length ? '<table class="list"><thead><tr><th style="width:130px">때·사람</th><th style="width:70px">근무표</th><th>요청 · Friday 답</th><th style="width:90px">결과</th></tr></thead><tbody>' +
+          shown.map(row).join('') + '</tbody></table>' : '<p class="note">아직 기록이 없습니다.</p>') + '</div>';
+    } catch (e) {
+      $('#view').innerHTML = '<div class="card err">Friday 기록을 불러오지 못했습니다: ' + esc(e.message) + '<br><span class="note">Supabase에 ai_chat.sql을 아직 안 돌렸다면 먼저 돌려 주세요.</span></div>';
+    }
+  }
+  function frCopy() {
+    const f = S.frFilter || '';
+    const shown = (S.frList || []).filter(x => !f || (f === 'fb' ? x.fb_sent : frState(x) === f));
+    if (!shown.length) { toast('복사할 기록이 없습니다.'); return; }
+    copyText('[Friday 대화 기록 ' + shown.length + '건]\n' + shown.map(frText).join('\n\n'), shown.length + '건을 복사했습니다.');
   }
 
   // ---------------------------------------------------------------- 확인 요청 (관리자 → 간호)
@@ -1152,6 +1221,7 @@
       '<span style="margin-left:auto;display:flex;align-items:center;gap:6px;font:11px Georgia,serif;letter-spacing:1px;color:#9f98b3">powered by <img src="blackstone.png" alt="Blackstone" style="height:20px;border-radius:2px"></span></div>' +
       '<p class="note" style="margin:0 0 6px">예: "15일 N이 한 명 부족해", "20일 낮번이 너무 많아", "김지현 20일 휴로 바꿔", "이재영 일직은 한 번만", "정경산·이금희 같은 날 근무 안 되게". ' +
       'Claude가 바꿀 칸을 제안하면 <b>분홍 테두리</b>로 보여 주고, [이대로 넣기]를 눌러야 들어갑니다. 편성 방식 자체를 바꾸는 요청은 관리자에게 피드백으로 보냅니다.</p>' +
+      '<div style="margin:0 0 6px;padding:5px 9px;border-radius:7px;background:#f3eefb;color:#5b3f86;font-size:12px">🔒 모든 대화 내용은 근무표 편성 로직 발전을 위해 <b>윤성님께 전달</b>됩니다.</div>' +
       '<div id="chatLog" style="overflow:auto;flex:1 1 auto;min-height:120px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fffafc"></div>' +
       '<div style="display:flex;gap:6px;margin-top:8px"><textarea id="chatIn" rows="2" maxlength="500" placeholder="고치고 싶은 내용을 적어 주세요" style="flex:1;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit"></textarea>' +
       '<button class="primary" id="chatSend">보내기</button></div>' +
@@ -1190,10 +1260,13 @@
           data = r.data; if (!data || !data.ok) throw new Error((data && (data.message || data.error)) || '알 수 없는 오류');
         }
         const plan = data.plan || {};
-        log1.push({ who: 'ai', text: plan.reply || '', v: checkPlan(type, plan), feedback: plan.feedback || '', ask: text });
+        const m = { who: 'ai', text: plan.reply || '', v: checkPlan(type, plan), feedback: plan.feedback || '', ask: text };
+        log1.push(m);
         log(type, '말로 고치기 요청: ' + text + (data.usage ? ' (약 ' + data.usage.krw + '원)' : ''));
+        m.cid = store.chatAdd({ type, month: monthKey(), q: text, reply: m.text, plan, krw: data.usage ? data.usage.krw : null }).catch(() => null);
       } catch (e) {
         log1.push({ who: 'ai', text: '처리하지 못했습니다: ' + e.message });
+        store.chatAdd({ type, month: monthKey(), q: text, error: String(e.message || e) }).catch(() => {});
       } finally { idle(); $('#chatSend').disabled = false; draw(); }
     };
     el.addEventListener('click', async e => {
@@ -1211,13 +1284,14 @@
         if (v.duty.length || v.exceptions.length || v.pairs.length) { log('config', '말로 고치기로 규칙·예외 추가 (' + (v.duty.length + v.exceptions.length + v.pairs.length) + '건)'); markDirty('config'); }
         if (S.check[type]) S.check[type] = checkRoster(buildInput(type));
         m.used = true; draw();
+        if (m.cid) m.cid.then(id => id && store.chatMark(id, { applied: true, applied_at: new Date().toISOString() })).catch(() => {});
         S.tab = type; render(); document.body.appendChild(el);   // 다시 그린 근무표 위에 대화창 유지
         flashCells(v.cells.map(c => [c.k, c.d]));
         toast('넣었습니다. 분홍 테두리 칸이 바뀐 칸입니다.');
       } else if (f) {
         const m = log1[Number(f.dataset.fb)]; if (!m || m.fbSent) return;
         f.disabled = true;
-        if (await sendFeedback(type, [], '[말로 고치기 요청] ' + m.feedback + '\n(원문: ' + m.ask + ')', null)) { m.fbSent = true; toast('관리자에게 보냈습니다.'); }
+        if (await sendFeedback(type, [], '[말로 고치기 요청] ' + m.feedback + '\n(원문: ' + m.ask + ')', null)) { m.fbSent = true; toast('관리자에게 보냈습니다.'); if (m.cid) m.cid.then(id => id && store.chatMark(id, { fb_sent: true })).catch(() => {}); }
         else f.disabled = false;
         document.body.appendChild(el); draw();
       }
@@ -1346,7 +1420,7 @@
         mkLabel(mk) + ' 원티드 받기' + (i ? ' (다음 달)' : ' (이번 근무표)') + '</button>').join('') + '</div>' +
       '<div class="linkbox"><input id="wishLink" readonly value="' + esc(link) + '">' +
       '<button data-act="copyLink">링크 복사</button><button data-act="copyMsg">단톡방 문구 복사</button><a href="' + esc(link) + '" target="_blank" rel="noopener"><button>열어 보기</button></a></div>' +
-      '<p class="note">이 링크를 단톡방에 올리면 로그인 없이 원티드를 낼 수 있습니다. 낸 사람은 남의 원티드를 볼 수 없고, 여기서만 보입니다.</p>' +
+      '<p class="note">이 링크를 단톡방에 올리면 로그인 없이 원티드를 낼 수 있습니다. 낸 원티드(사유·하고 싶은 말 포함)는 신청 페이지의 [모두의 원티드]에서 모두가 볼 수 있습니다.</p>' +
       '<div id="inbox"><p class="note">불러오는 중…</p></div></div>';
   }
   async function loadInbox() {
