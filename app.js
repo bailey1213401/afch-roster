@@ -3186,9 +3186,13 @@
       pres.ch.on('broadcast', { event: 'saved' }, ({ payload }) => presSaved(payload));
       pres.ch.subscribe(s => { if (s === 'SUBSCRIBED') presSend(); });
       // 신청 화면에 몇 명이 들어와 있는지 (이름은 모름)
-      const w = sb.channel('afch-wish');
-      w.on('presence', { event: 'sync' }, () => { pres.wishN = Object.keys(w.presenceState()).length; presDraw(); });
-      w.subscribe();
+      // (Supabase는 자기도 접속을 알려야 목록을 줌 → 관리자 표시로 들어가고 셀 때는 뺌)
+      const w = sb.channel('afch-wish', { config: { presence: { key: 'admin-' + pres.me } } });
+      w.on('presence', { event: 'sync' }, () => {
+        const st = w.presenceState();
+        pres.wishN = Object.keys(st).filter(k => !(st[k][0] && st[k][0].admin)).length; presDraw();
+      });
+      w.subscribe(s => { if (s === 'SUBSCRIBED') w.track({ admin: 1 }).catch(() => {}); });
     } else if (window.BroadcastChannel) {
       pres.bc = new BroadcastChannel('afch-admin');
       pres.bc.onmessage = e => {
