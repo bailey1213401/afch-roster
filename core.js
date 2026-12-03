@@ -1411,7 +1411,7 @@ const MAIL_TO ='afch86@mnd.go.kr, mainstey@naver.com';   // 완성된 근무표 
 const CODE_COLORS = {
   '1': '#ffff00', '1비': '#ffff00', 'E비': '#ffff00', '청': '#ffff00',
   '정': '#c9daf8', '공': '#c9daf8', '포': '#c9daf8', '정A': '#c9daf8', '정P': '#c9daf8',
-  '교': '#b6d7a8', '훈': '#b6d7a8', 'TS': '#b6d7a8', '입': '#b6d7a8', '역': '#b6d7a8', '출': '#b6d7a8',
+  '교': '#b6d7a8', '훈': '#b6d7a8', '장': '#b6d7a8', 'TS': '#b6d7a8', '입': '#b6d7a8', '역': '#b6d7a8', '출': '#b6d7a8',
   '파': '#999999',
 };
 const N_FONT = '#ff0000';   // 밤번 글자색 (원티드 1순위 빨강 #cc0000과 다른 값)

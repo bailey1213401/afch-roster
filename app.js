@@ -8,7 +8,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const TYPES = ['RN', 'AN'];
-  const CODE_LIST = ['D', 'C', '1', '1비', 'E', 'E비', 'eE', 'LE', 'N', '휴', '정', '정A', '정P', '청', '공', '포', '교', '훈', 'TS', '파', '입', '역', '출'];
+  const CODE_LIST = ['D', 'C', '1', '1비', 'E', 'E비', 'eE', 'LE', 'N', '휴', '정', '정A', '정P', '청', '공', '포', '교', '훈', '장', 'TS', '파', '입', '역', '출'];
   const META_FONT = { a: '#1155cc', 1: '#cc0000', 2: '#0b5394', 3: '#38761d' };
   const RN_GROUP_LIST = ['시니어', '중간', '막내', '실습'];
   const AN_GROUP_LIST = ['주무관', '의무병'];
@@ -984,8 +984,9 @@
     });
     return { people, errors };
   }
-  function pasteDialog(type) {
+  function pasteDialog(type, preset) {
     closePicker();
+    preset = preset || {};
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
     el.innerHTML = '<div class="box" style="text-align:left;width:min(720px,95vw);max-height:92vh;display:flex;flex-direction:column">' +
@@ -1012,8 +1013,13 @@
       $('#pasteApply').disabled = !total;
     };
     $('#pastePreview').onclick = preview;
-    $('#pasteClose').onclick = () => el.remove();
-    $('#pasteText').focus();
+    const done = () => { el.remove(); if (preset.then) preset.then(); };
+    $('#pasteClose').onclick = done;
+    if (preset.text) {
+      $('#pasteText').value = preset.text;
+      if (preset.note) $('#pasteOut').insertAdjacentHTML('beforebegin', '<div class="note" style="margin-top:6px">' + preset.note + '</div>');
+      preview();
+    } else $('#pasteText').focus();
     $('#pasteApply').onclick = async () => {
       if (!parsed) return;
       $('#pasteApply').disabled = true;
@@ -1027,7 +1033,7 @@
       });
       markDirty(type);
       if (S.check[type]) S.check[type] = checkRoster(buildInput(type));
-      el.remove(); render(); toast(n + '칸을 넣었습니다. (직접 입력)');
+      render(); toast(n + '칸을 넣었습니다. (직접 입력)'); done();
     };
   }
 
@@ -1350,10 +1356,10 @@
     const done = x => x ? '<span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span>' : '<span class="lv-주의">진행 중</span>';
     const stepBtn = (k, on, off) => can ? (st[k] ? '<button data-act="prepStep" data-k="' + k + '" data-v="0">' + (off || '완료 취소') + '</button>' : '<button class="primary" data-act="prepStep" data-k="' + k + '" data-v="1">' + (on || '완료 표시') + '</button>') : '';
     const ph = P.photos || {};
-    const phLine = (k, label) => '<div>' + label + ': ' + (ph[k] ? '<span style="color:#2e7d32;font-weight:700">보냄 ✓</span> <span class="note">' + ph[k].n + '장 · ' + esc(askWhen(ph[k].at)) + ' · ' + esc(ph[k].by) + '</span>' : '<span class="lv-주의">아직 안 올림</span>') + '</div>';
+    const phLine = (k, label) => '<div>' + label + ': ' + (ph[k] ? '<span style="color:#2e7d32;font-weight:700">' + (ph[k].read ? '자동으로 읽음 ✓' : '메일로 보냄 ✓') + '</span> <span class="note">' + ph[k].n + '장 · ' + esc(askWhen(ph[k].at)) + ' · ' + esc(ph[k].by) + '</span>' : '<span class="lv-주의">아직 안 올림</span>') + '</div>';
     h += '<div class="card"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p>' +
       phLine('prev', S.config.month + '월 근무표 최종본 사진') + phLine('staff', nm.replace(/^\d+년 /, '') + ' 명단(grade) 사진') +
-      (can && !P.done ? '<div class="bar" style="margin-top:8px"><button class="primary" data-act="prepPhotos">사진 올리기</button><span class="note">올린 사진은 관리자가 읽어서 아래 ①·③에 넣습니다.</span></div>' : '') + '</div>';
+      (can && !P.done ? '<div class="bar" style="margin-top:8px"><button class="primary" data-act="prepPhotos">사진 올리기</button><span class="note">올리면 Claude가 읽어서 ①명단·③근무표 미리 보기를 띄웁니다. 확인 후 넣으세요.</span></div>' : '') + '</div>';
 
     // ① 명단
     const cnt = t => P.staff.filter(p => p.type === t).length;
@@ -1399,8 +1405,8 @@
   }
 
   // 사람별 기간: from(이날 전입·시작), to(이날까지 근무), absent: [{a, b, code}] — 새 달 시작 때 근무표 칸에 고정으로 들어감
-  const SAY_CODES = [['정기휴가', '정'], ['연가', '정'], ['청원', '청'], ['공가', '공'], ['포상', '포'], ['교육', '교'], ['훈련', '훈'], ['파견', '파'], ['휴가', '정'], ['오프', '휴'], ['휴무', '휴']];
-  const CODE_WORD = { '정': '휴가(정)', '청': '청원', '공': '공가', '포': '포상', '교': '교육', '훈': '훈련', '파': '파견·빠짐', '휴': '휴무' };
+  const SAY_CODES = [['출장', '장'], ['정기휴가', '정'], ['연가', '정'], ['청원', '청'], ['공가', '공'], ['포상', '포'], ['교육', '교'], ['훈련', '훈'], ['파견', '파'], ['휴가', '정'], ['오프', '휴'], ['휴무', '휴']];
+  const CODE_WORD = { '정': '휴가(정)', '청': '청원', '공': '공가', '포': '포상', '교': '교육', '훈': '훈련', '장': '출장', '파': '파견·빠짐', '휴': '휴무' };
   function periodChips(p, i, can) {
     const x = k => can ? ' <span data-act="prepPdel" data-i="' + i + '" data-x="' + k + '" title="지우기" style="cursor:pointer;color:var(--danger,#c62828)">✕</span>' : '';
     const chip = t => '<span style="display:inline-block;border:1px solid var(--line);border-radius:12px;padding:1px 8px;margin:1px;white-space:nowrap">' + t + '</span>';
@@ -1468,7 +1474,7 @@
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
     const slot = (k, title, note) => '<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px">' +
-      '<b>' + title + '</b>' + ((P.photos || {})[k] ? ' <span class="note">(이미 보냄 · 다시 보내도 됩니다)</span>' : '') +
+      '<b>' + title + '</b>' + ((P.photos || {})[k] ? ' <span class="note">(이미 올림 · 다시 올려도 됩니다)</span>' : '') +
       '<p class="note" style="margin:2px 0 6px">' + note + '</p>' +
       '<input data-slot="' + k + '" type="file" accept="image/*" multiple style="width:100%">' +
       '<div data-thumbs="' + k + '" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div></div>';
@@ -1480,7 +1486,7 @@
       '<label style="display:block;margin-bottom:4px"><b>하고 싶은 말</b> <span class="note">(선택)</span></label>' +
       '<input id="ppMemo" type="text" maxlength="300" placeholder="예: 김지현 1월 5일 전입, 15일 이후만 고쳤습니다" style="width:100%">' +
       '<div class="err" id="ppErr"></div>' +
-      '<div class="bar" style="margin:14px 0 0;justify-content:flex-end"><button data-b="close">나중에</button><button class="primary" data-b="send" disabled>보내기</button></div></div>';
+      '<div class="bar" style="margin:14px 0 0;justify-content:flex-end"><button data-b="close">나중에</button><button class="primary" data-b="send" disabled>사진 읽기</button></div></div>';
     document.body.appendChild(el);
     const photos = { prev: [], staff: [] };
     const sendBtn = el.querySelector('[data-b=send]');
@@ -1503,9 +1509,21 @@
       const jobs = [['prev', '[근무표 사진] ' + cm + ' 최종본', cm + ' 근무표 최종본', '사진을 Claude에 올려 "붙여넣기용 글자"를 받은 뒤, [다음 달 준비] ③ 붙여넣기로 넣으세요.'],
         ['staff', '[명단 사진] ' + nm.replace(/^\d+년 /, '') + ' 명단', nm.replace(/^\d+년 /, '') + ' 명단', '사진을 Claude에 올려 명단(굵은 실선 = grade 구분)을 읽은 뒤, [다음 달 준비] ① 명단 표를 고치세요.']].filter(j => photos[j[0]].length);
       el.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
+      const got = {}, cost = [];
+      let mailed = 0;
       try {
         for (const [k, subj, label, todo] of jobs) {
           const list = photos[k];
+          // 먼저 Claude가 사진을 읽음. 서버에 설정이 없으면 예전처럼 관리자 메일로 보냄.
+          busy('사진 읽는 중… (30초~1분)', label + ' ' + list.length + '장');
+          const r = await readPhoto(k === 'prev' ? 'roster' : 'staff', list.map(p => p.b64));
+          if (r) {
+            got[k] = r.text; if (r.usage) cost.push(r.usage);
+            (P.photos = P.photos || {})[k] = { by: S.user, at: new Date().toISOString(), n: list.length, read: true };
+            log('prep', label + ' 사진 읽기 (' + list.length + '장' + (r.usage ? ' · 약 ' + r.usage.krw + '원' : '') + ')');
+            continue;
+          }
+          mailed++;
           busy('보내는 중…', label + ' ' + list.length + '장');
           if (!store.local) {
             const files = list.map((p, i) => ({ filename: label + ' 사진 ' + stampName + (list.length > 1 ? ' (' + (i + 1) + ')' : '') + '.jpg', file: p.b64 }));
@@ -1518,14 +1536,102 @@
           log('prep', label + ' 사진 보냄 (' + list.length + '장)');
         }
         markDirty('prep'); el.remove(); render();
-        toast(store.local ? '시험 모드라 메일은 보내지 않고 기록만 했습니다.' : '사진을 관리자 메일로 보냈습니다.');
+        const u = cost[cost.length - 1];
+        if (u) toast('사진 읽기 약 ' + Math.round(cost.reduce((a, x) => a + x.krw, 0)) + '원 (이번 달 ' + u.monthKrw + '원 / 한도 ' + u.capKrw + '원)');
+        else if (mailed) toast(store.local ? '시험 모드라 메일은 보내지 않고 기록만 했습니다.' : '사진을 관리자 메일로 보냈습니다.');
+        showReadResults(got);
       } catch (err) {
         let m = String((err && err.message) || err);
         if (err && err.context && err.context.json) { try { const j = await err.context.json(); m = j.error || j.message || m; } catch (z) { /* 무시 */ } }
-        $('#ppErr').innerHTML = '보내지 못했습니다.<br><span class="note">' + esc(m) + '</span>';
+        $('#ppErr').innerHTML = '읽지(보내지) 못했습니다.<br><span class="note">' + esc(m) + '</span>';
         el.querySelectorAll('button,input').forEach(z => { z.disabled = false; });
         markDirty('prep'); render();
+        if (Object.keys(got).length) { el.remove(); showReadResults(got); }
       } finally { idle(); }
+    });
+  }
+
+  // 사진 자동 읽기 (서버 함수 read-photo → Claude). 서버에 설정이 없으면 null (메일로 대신 보냄)
+  async function readPhoto(kind, images) {
+    const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
+    const body = { kind, images, month: monthKey(), days: monthDays().length, names };
+    if (store.local) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
+    const { data, error } = await store.sb.functions.invoke('read-photo', { body });
+    if (error) {
+      let j = null;
+      if (error.context && error.context.json) { try { j = await error.context.json(); } catch (z) { /* 무시 */ } }
+      if (j && j.error === 'setup') return null;
+      if (!j && /not found|404/i.test(String(error.message))) return null;   // 함수를 아직 안 올림
+      throw new Error((j && (j.message || j.error)) || error.message);
+    }
+    if (!data || !data.ok) throw new Error((data && (data.message || data.error)) || '알 수 없는 오류');
+    if (data.cut) toast('읽은 글자가 길어 끝이 잘렸을 수 있습니다. 미리 보기에서 확인해 주세요.');
+    return data;
+  }
+
+  // 읽은 결과: 근무표는 RN→AN 붙여넣기 창(미리 보기까지), 명단은 구역→grade 확인 창
+  function showReadResults(got) {
+    const steps = [];
+    if (got.prev) {
+      const by = {}; TYPES.forEach(t => { by[t] = []; });
+      String(got.prev).split(/\r?\n/).forEach(l => { const m = l.match(/^\s*(RN|AN)\t(.*)$/); if (m && by[m[1]]) by[m[1]].push(m[2]); });
+      TYPES.forEach(t => {
+        if (!by[t].length) return;
+        steps.push(next => { S.tab = t; render(); pasteDialog(t, { text: by[t].join('\n'), then: next, note: 'Claude가 사진에서 읽은 글자입니다. <b>바뀌는 칸을 사진과 비교</b>한 뒤 넣으세요. (? 는 못 읽은 칸 → 그대로 둠)' }); });
+      });
+    }
+    if (got.staff) steps.push(next => { S.tab = 'prep'; render(); staffReadDialog(got.staff, next); });
+    const run = () => { const f = steps.shift(); if (f) f(run); };
+    run();
+  }
+
+  function staffReadDialog(text, then) {
+    const P = S.prep; if (!P) return;
+    const rows = [], says = [];
+    String(text).split(/\r?\n/).forEach(l => {
+      const c = l.split('\t').map(s => s.trim());
+      if (c[0] === '기간' && c[1]) says.push(c.slice(1).join(' '));
+      else if ((c[0] === 'RN' || c[0] === 'AN') && c[2] && c[2] !== '?') rows.push({ type: c[0], sec: c[0] === 'AN' ? 0 : Math.max(1, Number(c[1]) || 1), name: c[2] });
+    });
+    if (!rows.length) { toast('명단 사진에서 이름을 읽지 못했습니다.'); if (then) then(); return; }
+    const old = P.staff.slice();
+    const findOld = (t, n) => old.find(p => p.type === t && p.name && (p.name === n || bareName(p.name) === bareName(n)));
+    // 구역마다 grade 기본값: 그 구역 사람들이 지금 가진 grade 중 가장 많은 것, 없으면 순서대로
+    const secs = [...new Set(rows.filter(r => r.type === 'RN').map(r => r.sec))].sort((a, b) => a - b);
+    const gl = groupsOf('RN'), pick = {};
+    secs.forEach((s, i) => {
+      const cnt = {}; rows.filter(r => r.type === 'RN' && r.sec === s).forEach(r => { const o = findOld('RN', r.name); if (o) cnt[o.group] = (cnt[o.group] || 0) + 1; });
+      const best = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0];
+      pick[s] = best || gl[Math.min(i, gl.length - 1)];
+    });
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    const gone = old.filter(p => p.name && !rows.some(r => r.type === p.type && findOld(r.type, r.name) === p));
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(560px,95vw);max-height:92vh;display:flex;flex-direction:column">' +
+      '<h2 style="margin:0 0 6px;font-size:16px">' + esc(mkLabel(P.month)) + ' 명단: 사진에서 읽은 결과</h2>' +
+      '<p class="note" style="margin:0 0 8px">굵은 실선으로 나뉜 구역마다 grade를 골라 주세요. 사진과 비교한 뒤 [이대로 바꾸기]를 누르면 ① 명단 표가 이 순서로 바뀝니다. (이미 적은 기간·빠지는 날은 그대로 둡니다)</p>' +
+      '<div style="overflow:auto;flex:1 1 auto;min-height:0">' +
+      secs.map(s => '<div style="margin-bottom:8px"><b>RN ' + s + '구역</b> → <select data-sec="' + s + '">' + gl.map(g => '<option' + (g === pick[s] ? ' selected' : '') + '>' + esc(g) + '</option>').join('') + '</select><br>' +
+        rows.filter(r => r.type === 'RN' && r.sec === s).map(r => esc(r.name) + (findOld('RN', r.name) ? '' : ' <span class="lv-주의">(새 사람)</span>')).join(', ') + '</div>').join('') +
+      (rows.some(r => r.type === 'AN') ? '<div style="margin-bottom:8px"><b>AN</b><br>' + rows.filter(r => r.type === 'AN').map(r => esc(r.name) + (findOld('AN', r.name) ? '' : ' <span class="lv-주의">(새 사람)</span>')).join(', ') + '</div>' : '') +
+      (gone.length ? '<div style="margin-bottom:8px"><b>명단에서 빠지는 사람</b><br>' + gone.map(p => esc(p.type + ' ' + p.name)).join(', ') + '</div>' : '') +
+      (says.length ? '<div style="margin-bottom:8px"><b>비고에서 읽은 기간</b> <span class="note">(바꾼 뒤 "말로 입력" 칸에 넣어 미리 보기까지 해 둡니다)</span><br>' + says.map(esc).join('<br>') + '</div>' : '') +
+      '</div><div class="bar" style="margin:10px 0 0;justify-content:flex-end"><button data-b="no">안 바꿈</button><button class="primary" data-b="ok">이대로 바꾸기</button></div></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      if (b.dataset.b === 'ok') {
+        el.querySelectorAll('select[data-sec]').forEach(s => { pick[s.dataset.sec] = s.value; });
+        P.staff = rows.map(r => {
+          const o = findOld(r.type, r.name);
+          const p = o ? Object.assign({}, o) : { type: r.type, group: groupsOf(r.type)[0], role: '', name: r.name };
+          if (r.type === 'RN') p.group = pick[r.sec];
+          return p;
+        });
+        log('prep', '명단 사진 읽기로 다음 달 명단 바꿈 (' + P.staff.length + '명)'); markDirty('prep'); render();
+        if (says.length && $('#prepSay')) { $('#prepSay').value = says.join('\n'); prepAction('prepSay'); }
+      }
+      el.remove(); if (then) then();
     });
   }
 
