@@ -2361,7 +2361,7 @@
     h += card(st.wish) + '<h2>② 원티드 받기 ' + (st.wish ? '<span style="color:#2e7d32;font-weight:700">마감 ✓</span> <span class="note">' + esc(askWhen(st.wish.at)) + ' · ' + esc(st.wish.by) + '</span>' : '<span class="lv-주의">받는 중</span>') + '</h2>' +
       '<p class="note">[링크 만들기]를 누르면 위 명단(이름만)이 신청 페이지의 이름 고르기 목록에 올라가고, 단톡방 문구가 복사됩니다. 명단을 고친 뒤에는 다시 눌러 주세요.</p>' +
       '<div class="bar">' + (can ? '<button class="primary" data-act="prepPublish">원티드 링크 만들기 · 명단 공개</button>' : '') +
-      '<button data-act="prepGoWish">받은 원티드 보기</button><span class="sp"></span>' + stepBtn('wish', '마감 표시', '마감 취소') + '</div>' +
+      '<button data-act="prepGoWish">받은 원티드 보기</button></div>' +
       (P.published ? '<p class="note">명단 공개: ' + esc(askWhen(P.published.at)) + ' · ' + esc(P.published.by) + ' (' + P.published.n + '명) · <a href="' + esc(wishLink(mk)) + '" target="_blank" rel="noopener">신청 페이지 열기</a></p>' : '<p class="note">아직 링크를 만들지 않았습니다.</p>') +
       '<div id="prepDl" style="margin-top:8px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px"><span class="note">마감 불러오는 중…</span></div>' +
       '<div id="prepWishCount" class="note"></div></div>';
@@ -2744,13 +2744,19 @@
     if (!document.body.contains(box)) return;
     S.wishDl = S.wishDl || {}; S.wishDl[mk] = st.deadline;
     const open = st.published && (!st.deadline || Date.now() < new Date(st.deadline).getTime());
+    // ② 완료 표시는 실제 마감 상태를 따라감 (지금 마감·정한 시각 지남 → 완료, 다시 열기 → 받는 중)
+    const P = S.prep, closed = st.published && !open;
+    if (can && P.month === mk && !P.done && !!(P.steps && P.steps.wish) !== closed) {
+      P.steps = Object.assign({}, P.steps, { wish: closed ? { by: S.user, at: st.deadline || new Date().toISOString() } : null });
+      log('prep', '준비 단계 wish ' + (closed ? '완료 (마감됨)' : '취소 (다시 열림)')); markDirty('prep'); render(); return;
+    }
     box.innerHTML = '<b>⏰ 마감</b> ' + (!st.published ? '<span class="note">링크를 만들면(명단 공개) 신청이 열리고 마감을 정할 수 있습니다.</span>'
       : (open ? '<span style="color:#2e7d32;font-weight:700">신청 받는 중</span>' : '<span class="lv-위반">마감됨</span>') +
         (st.deadline ? ' · ' + esc(dlLabel(st.deadline)) : ' · <span class="note">마감 일시 없음 (계속 열림)</span>')) +
       (can && st.published ? '<div class="bar" style="margin:6px 0 0"><input type="datetime-local" id="prepDlIn" value="' + (st.deadline ? dlLocal(st.deadline) : '') + '">' +
         '<button class="primary" data-act="prepDlSave">마감 저장</button>' +
         (open ? '<button data-act="prepDlNow">지금 마감</button>' : '<button data-act="prepDlOpen">다시 열기 (마감 없음)</button>') + '</div>' +
-        '<div class="note">마감이 지나면 신청 페이지의 [신청하기]가 닫히고 [모두의 원티드]만 보입니다. 서버에서도 막습니다.</div>' : '');
+        '<div class="note">마감이 지나면 신청 페이지의 [신청하기]가 닫히고 [모두의 원티드]만 보입니다. 서버에서도 막습니다. 마감되면 ②가 자동으로 완료(흐리게)로 바뀌고, 다시 열면 받는 중으로 돌아옵니다.</div>' : '');
   }
   async function dlSet(iso, note) {
     if (!S.prep) return;
