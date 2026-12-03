@@ -47,6 +47,11 @@
   .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .bar .sp { flex: 1; }
   .note { color: var(--muted); font-size: 13px; }
+  #askBar { padding: 0 16px; }
+  #askBar:empty { display: none; }
+  .askbox { margin-top: 10px; padding: 10px 14px; border-radius: 8px; border: 2px solid var(--warn); background: #fff8e6; }
+  .askbox.yes { border-color: var(--ok); background: #eef8ef; }
+  .askbox.no { border-color: var(--danger); background: #fff0f0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
   .card h2 { font-size: 15px; margin: 0 0 10px; }
 

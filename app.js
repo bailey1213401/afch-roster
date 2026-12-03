@@ -64,6 +64,12 @@
           if (error) throw error;
           return data.map(r => ({ key: r.key, at: r.updated_at, info: r.info || {} }));
         },
+        async asks() {
+          const { data, error } = await sb.from('roster_kv').select('key,updated_at,value')
+            .like('key', 'ask:%').order('key', { ascending: false }).limit(100);
+          if (error) throw error;
+          return data.map(r => ({ key: r.key, at: r.updated_at, v: r.value || {} }));
+        },
         async inbox(month) {
           const { data, error } = await sb.from('roster_wish_inbox').select('*').eq('month', month).order('id', { ascending: true });
           if (error) throw error; return data;
@@ -98,6 +104,14 @@
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i);
           if (k && k.indexOf(P + 'fb:') === 0) { const v = get(k.slice(P.length)); if (v) out.push({ key: k.slice(P.length), at: v.at, info: v.value.info || {} }); }
+        }
+        return out.sort((a, b) => (a.key < b.key ? 1 : -1));
+      },
+      async asks() {
+        const out = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.indexOf(P + 'ask:') === 0) { const v = get(k.slice(P.length)); if (v) out.push({ key: k.slice(P.length), at: v.at, v: v.value || {} }); }
         }
         return out.sort((a, b) => (a.key < b.key ? 1 : -1));
       },
@@ -191,6 +205,7 @@
     } finally { idle(); }
     render();
     loadFbCount().then(() => { if (S.fbOpen) render(); });
+    loadAsks();
   }
 
   function normalizeRoster(ro) {
@@ -259,6 +274,7 @@
     else if (S.tab === 'help') v.innerHTML = helpView();
     else if (S.tab === 'ver') { v.innerHTML = '<div class="card">불러오는 중…</div>'; verView(); }
     else if (S.tab === 'fb') { v.innerHTML = '<div class="card">불러오는 중…</div>'; fbView(); }
+    renderAskBar();
     if (tour.on) placeTour();
   }
 
@@ -271,7 +287,7 @@
       '<span class="note">처음이면 따라하기를 먼저 해 보세요. 언제든 위쪽 [따라하기] 버튼으로 다시 볼 수 있습니다.</span></div>' +
       sec('한 달 근무표 만드는 순서',
         '<ol>' +
-        '<li><b>설정</b> 탭: 연도·월, 공휴일, 필요 인원, 추가 휴무를 확인합니다.</li>' +
+        '<li><b>설정</b> 탭: 연도·월, 공휴일, 필요 인원, 추가 휴무를 확인합니다. [간호에게 확인 요청]으로 "이번 달 최종인가요?", "다음 달 명단 최신인가요?"를 물을 수 있습니다 (화면 위쪽 띠로 뜨고, 간호가 예/아니요·메모로 답함).</li>' +
         '<li><b>RN/AN 근무표</b> 탭 → [인원 편집]: 전입·전출, 그룹(시니어·중간·막내·실습), 직책(선임·차선임)을 맞춥니다.</li>' +
         '<li><b>꼭 들어줘야 하는 것</b>(휴가·교육·확정된 원티드)은 근무표 칸을 눌러 <b>직접 넣습니다</b>. 원티드면 [원티드 순위]도 고릅니다. 이 칸은 자동 편성이 절대 바꾸지 않습니다.</li>' +
         '<li><b>원티드</b> 탭 → [○○년 ○월 원티드 받기]: 나온 링크(또는 단톡방 문구)를 단톡방에 올립니다. 모인 원티드는 [표에 넣기]로 원티드 표에 넣습니다. 순위가 높을수록 더 잘 지켜 줍니다.</li>' +
@@ -622,6 +638,11 @@
       try { await store.inboxDelete(x.id); log('wishes', '받은 원티드 삭제: ' + x.name); } catch (e) { toast('삭제 실패: ' + e.message); }
       loadInbox();
     }
+    else if (act === 'askQuick') { const f = $('#askText'); if (f) { f.value = askQuickText(el.dataset.q); f.focus(); } }
+    else if (act === 'askSend') askSend();
+    else if (act === 'askAnswer') askAnswer(el.dataset.key, el.dataset.ok === '1');
+    else if (act === 'askClose') askClose(el.dataset.key);
+    else if (act === 'askReload') loadAsks(true);
     else if (act === 'newMonth') newMonth();
     else if (act === 'importJson') $('#importFile').click();
     else if (act === 'exportJson') exportJson();
@@ -782,6 +803,89 @@
       download('편성 피드백 ' + stamp() + '.json', new Blob([JSON.stringify({ format: 'afch-feedback-1', config: S.config, feedbacks: full }, null, 1)], { type: 'application/json' }));
     } finally { idle(); }
   }
+
+  // ---------------------------------------------------------------- 확인 요청 (관리자 → 간호)
+  // roster_kv 'ask:<시각>:<임의>' = { q, by, at, answer: { ok, memo, by, at } | null, closed }
+  // 답이 없는 요청은 모든 화면 위쪽 띠에 뜨고, 답이 오면 [확인함]을 누를 때까지 띠에 남습니다.
+  function nextMonthLabel() { const c = S.config; return c.month === 12 ? (c.year + 1) + '년 1월' : c.year + '년 ' + (c.month + 1) + '월'; }
+  function askQuickText(q) {
+    const c = S.config;
+    if (q === 'final') return '지금 사이트에 있는 ' + c.year + '년 ' + c.month + '월 RN·AN 근무표가 최종인가요? (아니면 고칠 곳을 메모에 적어 주세요)';
+    if (q === 'staff') return nextMonthLabel() + ' 명단(전입·전출·파견·휴가·교육)이 최신인가요? 바뀐 것이 있으면 메모에 적어 주세요.';
+    return '';
+  }
+  async function loadAsks(show) {
+    try { S.asks = await store.asks(); }
+    catch (e) { if (show) toast('확인 요청을 불러오지 못했습니다: ' + e.message); return; }
+    renderAskBar();
+    if (S.tab === 'settings') { const box = $('#askCard'); if (box) box.outerHTML = askCard(); }
+    if (show) toast('새로 불러왔습니다.');
+  }
+  setInterval(() => { if (S.config && document.visibilityState === 'visible') loadAsks(); }, 120000);
+
+  function askWhen(at) { return new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+  function renderAskBar() {
+    let bar = $('#askBar');
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'askBar';
+      $('#view').parentNode.insertBefore(bar, $('#view'));
+      bar.addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a) onAction(a.dataset.act, a); });
+    }
+    const l = (S.asks || []).filter(x => !x.v.closed);
+    if (!l.length) { bar.innerHTML = ''; return; }
+    bar.innerHTML = l.map(x => {
+      const v = x.v, a = v.answer;
+      const head = '<div class="note">' + esc(askWhen(v.at || x.at)) + ' · ' + esc(v.by || '') + '</div><div style="font-weight:700;margin:2px 0 6px">' + esc(v.q) + '</div>';
+      if (!a) {
+        return '<div class="askbox open">' + '<b>확인 요청</b>' + head +
+          '<div class="bar"><input data-askmemo="' + esc(x.key) + '" placeholder="메모 (아니요면 고칠 곳·바뀐 명단)" style="flex:1;min-width:200px">' +
+          '<button class="primary" data-act="askAnswer" data-key="' + esc(x.key) + '" data-ok="1">예, 맞습니다</button>' +
+          '<button data-act="askAnswer" data-key="' + esc(x.key) + '" data-ok="0">아니요</button></div></div>';
+      }
+      return '<div class="askbox ' + (a.ok ? 'yes' : 'no') + '"><b>확인 요청 답변: ' + (a.ok ? '예 ✓' : '아니요') + '</b>' + head +
+        (a.memo ? '<div>메모: <b>' + esc(a.memo) + '</b></div>' : '') +
+        '<div class="bar"><span class="note">' + esc(askWhen(a.at)) + ' · ' + esc(a.by || '') + ' 답함</span><span class="sp"></span>' +
+        '<button data-act="askClose" data-key="' + esc(x.key) + '">확인함 (띠 닫기)</button></div></div>';
+    }).join('');
+  }
+  function askCard() {
+    const l = S.asks || [];
+    const st = x => x.v.closed ? '닫음' : !x.v.answer ? '<span class="lv-주의">답 기다림</span>' : x.v.answer.ok ? '예 ✓' : '<span class="lv-위반">아니요</span>';
+    return '<div class="card" id="askCard"><h2>간호에게 확인 요청</h2>' +
+      '<p class="note">보내면 로그인한 모든 사람의 화면 위쪽에 질문 띠가 뜹니다. 간호가 [예]/[아니요]와 메모로 답하면 여기와 띠에 보입니다. (2분마다 새로 확인)</p>' +
+      '<div class="bar"><button data-act="askQuick" data-q="final">' + S.config.month + '월 최종인가요?</button>' +
+      '<button data-act="askQuick" data-q="staff">' + esc(nextMonthLabel().replace(/^\d+년 /, '')) + ' 명단 최신인가요?</button></div>' +
+      '<div class="bar" style="margin-top:6px"><input id="askText" placeholder="질문을 적거나 위 단추를 누르세요" style="flex:1;min-width:240px">' +
+      '<button class="primary" data-act="askSend">보내기</button><button data-act="askReload">새로 보기</button></div>' +
+      (l.length ? '<table class="list" style="margin-top:8px"><thead><tr><th style="width:120px">보낸 때</th><th>질문</th><th style="width:90px">상태</th><th>답·메모</th></tr></thead><tbody>' +
+        l.slice(0, 30).map(x => '<tr><td>' + esc(askWhen(x.v.at || x.at)) + '<br><span class="note">' + esc(x.v.by || '') + '</span></td><td>' + esc(x.v.q) + '</td><td>' + st(x) + '</td><td>' +
+          (x.v.answer ? esc(x.v.answer.memo || '') + '<br><span class="note">' + esc(askWhen(x.v.answer.at)) + ' · ' + esc(x.v.answer.by || '') + '</span>' : '') +
+          (!x.v.closed ? ' <button data-act="askClose" data-key="' + esc(x.key) + '">닫기</button>' : '') + '</td></tr>').join('') +
+        '</tbody></table>' : '<p class="note">보낸 요청이 없습니다.</p>') + '</div>';
+  }
+  async function askSend() {
+    const f = $('#askText'), q = f ? f.value.trim() : '';
+    if (!q) { toast('질문을 적어 주세요.'); return; }
+    const at = new Date().toISOString();
+    const key = 'ask:' + at + ':' + Math.random().toString(36).slice(2, 6);
+    try { await store.save(key, { q, by: S.user, at, answer: null, closed: false }, null, S.user); log('ask', '확인 요청: ' + q); toast('보냈습니다.'); }
+    catch (e) { toast('보내지 못했습니다: ' + e.message); return; }
+    loadAsks();
+  }
+  async function askUpdate(key, fn, note) {
+    const row = await store.load(key).catch(() => null);
+    if (!row) { toast('불러오지 못했습니다.'); return; }
+    fn(row.value);
+    try { await store.save(key, row.value, row.at, S.user); log('ask', note); }
+    catch (e) { toast(e.conflict ? '다른 사람이 먼저 바꿨습니다. 다시 불러옵니다.' : '저장 실패: ' + e.message); }
+    loadAsks();
+  }
+  function askAnswer(key, ok) {
+    const m = document.querySelector('[data-askmemo="' + key + '"]'), memo = m ? m.value.trim() : '';
+    if (!ok && !memo && !confirm('메모 없이 [아니요]로 답할까요? 고칠 곳이나 바뀐 명단을 적어 주면 좋습니다.')) return;
+    askUpdate(key, v => { v.answer = { ok, memo, by: S.user, at: new Date().toISOString() }; }, '확인 요청 답: ' + (ok ? '예' : '아니요') + (memo ? ' / ' + memo : ''));
+  }
+  function askClose(key) { askUpdate(key, v => { v.closed = true; v.closedBy = S.user; }, '확인 요청 닫음'); }
 
   // 인원 편집
   function staffEditor(type) {
@@ -1213,6 +1317,7 @@
     h += '<div class="card"><h2>공휴일 (토·일은 자동)</h2><table class="list" style="max-width:520px"><thead><tr><th>날짜 (2026-12-25)</th><th>이름</th><th></th></tr></thead><tbody>' +
       (c.holidays || []).map((x, i) => '<tr><td><input data-hol="date" data-i="' + i + '" value="' + esc(x.date) + '"></td><td><input data-hol="name" data-i="' + i + '" value="' + esc(x.name) + '"></td><td><button class="danger" data-act="delHoliday" data-i="' + i + '">삭제</button></td></tr>').join('') +
       '</tbody></table><div class="bar" style="margin-top:8px"><button data-act="addHoliday">공휴일 추가</button></div></div>';
+    h += askCard();
     h += '<div class="card"><h2>다음 달 시작</h2><p class="note">지금 근무표를 보관하고, 같은 인원으로 다음 달 빈 근무표를 만듭니다. 이번 달 마지막 5일은 다음 달 "전월 말"로 옮겨지고, 원티드 표는 비워집니다 (보관됨).</p>' +
       '<button data-act="newMonth">' + (c.month === 12 ? c.year + 1 + '년 1' : c.year + '년 ' + (c.month + 1)) + '월 근무표 시작</button></div>';
     h += '<div class="card"><h2>데이터 백업·가져오기</h2><p class="note">백업 파일에는 이름과 근무가 들어 있습니다. 공용 PC나 인터넷에 올리지 마세요.</p><div class="bar">' +
