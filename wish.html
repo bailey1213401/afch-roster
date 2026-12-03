@@ -119,7 +119,7 @@
   .addbtn { width: 100%; margin-top: 10px; font-weight: 700; border-color: var(--accent); color: var(--accent-d); }
   /* 📅 최신 근무표 (관리자가 공지한 표) */
   .rs-wrap { overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 8px; -webkit-overflow-scrolling: touch; }
-  table.rs { border-collapse: separate; border-spacing: 0; font-size: 12px; }
+  table.rs { border-collapse: separate; border-spacing: 0; font-size: 12px; width: 100%; }   /* 화면이 넓으면 좌우로 꽉 차게 */
   table.rs th, table.rs td { border-right: 1px solid #f6dde7; border-bottom: 1px solid #f6dde7; padding: 3px 0; min-width: 26px; text-align: center; background: #fff; white-space: nowrap; }
   table.rs thead th { position: sticky; top: 0; z-index: 2; background: #fff7fa; font-weight: 700; line-height: 1.2; }
   table.rs thead th small { display: block; font-weight: 400; color: var(--muted); font-size: 10px; }
@@ -148,7 +148,7 @@
   }
   /* ---- PC (1100px~): 왼쪽 신청서(1·2순위 달력 나란히) + 오른쪽 모두의 원티드 ---- */
   @media (min-width: 1100px) {
-    .wrap { max-width: 1400px; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); column-gap: 22px; grid-auto-flow: row dense; align-items: start; }
+    .wrap { max-width: 1900px; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); column-gap: 22px; grid-auto-flow: row dense; align-items: start; }
     .wrap > * { grid-column: 1 / -1; }
     .wrap > #form, .wrap > #ok { grid-column: 1; }
     .wrap > #board.side { grid-column: 2; position: sticky; top: 70px; max-height: calc(100vh - 86px); overflow: auto; }
@@ -157,6 +157,8 @@
     #ranks { margin-bottom: 14px; }
     .vtabs { max-width: 720px; }
     .rs-wrap { max-height: 78vh; }
+    table.rs { font-size: 14px; }
+    table.rs th, table.rs td { padding: 4px 0; }
   }
 </style>
 </head>
@@ -640,10 +642,12 @@
     const grp = t => list.filter(x => (x.type || '') === t);
     const types = Array.from(new Set(list.map(x => x.type || '')));
     $('#pick').innerHTML = '<option value="">이름을 고르세요</option>' +
-      types.map(t => '<optgroup label="' + (t || '명단') + '">' + grp(t).map(x => '<option>' + x.name.replace(/[<&"]/g, '') + '</option>').join('') + '</optgroup>').join('') +
-      '<option value="' + OTHER + '">명단에 없음 (직접 쓰기)</option>';
+      types.map(t => '<optgroup label="' + (t || '명단') + '">' + grp(t).map(x => '<option>' + x.name.replace(/[<&"]/g, '') + '</option>').join('') + '</optgroup>').join('');
+    // 명단에 있는 이름만 고를 수 있음 (직접 쓰기 없음). 명단에 없으면 담당자에게
     $('#pick').classList.remove('hidden');
     $('#name').classList.add('hidden');
+    const nt = $('#pick').parentNode.querySelector('.note');
+    if (nt && !nt.dataset.nolist) { nt.dataset.nolist = '1'; nt.insertAdjacentHTML('beforeend', '<br>내 이름이 목록에 없으면 아래 <b>[💬 담당자에게 한마디]</b>로 알려 주세요.'); }
   }
   $('#pick').onchange = () => {
     const other = $('#pick').value === OTHER;
