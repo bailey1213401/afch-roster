@@ -1558,6 +1558,7 @@
       month: monthKey(), type,
       days: days.map(x => ({ d: x.day, w: x.weekday, h: x.holiday ? 1 : 0 })),
       staff: S.rosters[type].staff.filter(p => p.name).map(p => ({ g: p.group || '', n: p.name, r: p.role || '', c: days.map((x, d) => p.codes[d] || '') })),
+      times: S.config.times || {},   // 신청 화면 캘린더 넣기용 근무 시각 {D: ['07:00','15:00'], ...}
     };
   }
   async function noticeDialog(type) {
@@ -2217,7 +2218,7 @@
     const ready = st.staff && st.prev;
     h += '<div class="card"><h2>④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작 ' + (P.done ? done(P.done) : '') + '</h2>' +
       '<p class="note">' + S.config.month + '월 근무표를 보관하고, ① 명단으로 ' + nm.replace(/^\d+년 /, '') + ' 빈 근무표를 만듭니다. 그다음 원티드 탭에서 받은 원티드를 표에 넣고 자동 편성을 돌리세요.</p>' +
-      (P.done ? '' : '<button class="primary" data-act="prepNewMonth"' + (ready && can ? '' : ' disabled') + '>' + nm + ' 근무표 시작</button>' +
+      (P.done ? (can && P.done.from ? '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(P.done.from)) + ' 근무표로 되돌리기</button><span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(P.done.from)) + ' 표·원티드로 돌아갑니다. 지금 표는 [버전 기록]에 남겨 둡니다.</span></div>' : '') : '<button class="primary" data-act="prepNewMonth"' + (ready && can ? '' : ' disabled') + '>' + nm + ' 근무표 시작</button>' +
         (ready ? '' : ' <span class="note">①·③ 완료 표시가 있어야 누를 수 있습니다.</span>')) + '</div>';
     return h + (isAdmin() ? rolesCard() : '');
   }
@@ -2698,17 +2699,19 @@
       markDirty('prep'); render();
     } else if (act === 'prepGoWish') { S.tab = 'wish'; S.inboxMonth = P.month; render(); }
     else if (act === 'prepPaste') { S.tab = el.dataset.type; render(); pasteDialog(el.dataset.type); }
+    else if (act === 'prepUndoMonth') undoNewMonth();
     else if (act === 'prepNewMonth') {
       const empty = P.staff.filter(p => !p.name).length;
       if (empty) { toast('이름이 빈 줄이 ' + empty + '개 있습니다. 채우거나 지워 주세요.'); return; }
       const plan = P.staff.map(p => Object.assign({}, p));
       if (!(await newMonth(plan))) return;
-      P.done = { by: S.user, at: new Date().toISOString() }; markDirty('prep'); await flush();
+      P.done = { by: S.user, at: new Date().toISOString(), from: S.lastArchived || '' }; markDirty('prep'); await flush();
       S.tab = 'wish'; S.inboxMonth = P.month; render();
     }
   }
 
   // ---------------------------------------------------------------- 설정
+  const SHIFT_TIME_CODES = ['D', 'C', '1', '1비', 'E', 'E비', 'eE', 'LE', 'N', 'TS', '교'];
   const NEED_ROWS = [['rnDay', 'RN 낮번'], ['rnEve', 'RN 초번'], ['rnEveMin', 'RN 초번 최소 허용'], ['rnNight', 'RN 밤번'], ['rnNightMin', 'RN 밤번 최소 허용'], ['anDay', 'AN 낮번 최소'], ['anEve', 'AN 초번'], ['anNight', 'AN 밤번']];
   function settingsView() {
     const c = S.config, days = monthDays();
@@ -2720,6 +2723,12 @@
       '<p class="note">연도·월을 바로 바꾸면 날짜만 바뀝니다. 다음 달 근무표를 새로 시작할 때는 아래 [다음 달 시작]을 쓰세요.</p></div>';
     h += '<div class="card"><h2>필요 인원</h2><table class="list" style="max-width:420px"><thead><tr><th>근무</th><th>평일</th><th>휴일</th></tr></thead><tbody>' +
       NEED_ROWS.map(([k, l]) => '<tr><td>' + l + '</td>' + [0, 1].map(i => '<td><input data-need="' + k + '" data-h="' + i + '" type="number" value="' + ((c.need[k] || c.need.rnNight)[i]) + '"></td>').join('') + '</tr>').join('') +
+      '</tbody></table></div>';
+    const tm = c.times || {};
+    h += '<div class="card"><h2>근무 시간 (신청 화면 [📆 내 근무 캘린더에 넣기]용)</h2>' +
+      '<p class="note">간호사가 내 근무를 휴대폰 캘린더에 넣을 때 쓰는 시각입니다. 비워 둔 근무는 하루 종일 일정으로 들어갑니다. 밤번처럼 다음 날 끝나면 끝 시각이 시작보다 이르게 적으면 됩니다. 고친 뒤 근무표 탭의 [📢 공지하기]를 다시 눌러야 신청 화면에 반영됩니다.</p>' +
+      '<table class="list" style="max-width:420px"><thead><tr><th>근무</th><th>시작</th><th>끝</th></tr></thead><tbody>' +
+      SHIFT_TIME_CODES.map(k => '<tr><td><b>' + esc(k) + '</b></td>' + [0, 1].map(i => '<td><input type="time" data-time="' + esc(k) + '" data-h="' + i + '" value="' + esc((tm[k] || [])[i] || '') + '"></td>').join('') + '</tr>').join('') +
       '</tbody></table></div>';
     h += '<div class="card"><h2>공휴일 (토·일은 자동)</h2><table class="list" style="max-width:520px"><thead><tr><th>날짜 (2026-12-25)</th><th>이름</th><th></th></tr></thead><tbody>' +
       (c.holidays || []).map((x, i) => '<tr><td><input data-hol="date" data-i="' + i + '" value="' + esc(x.date) + '"></td><td><input data-hol="name" data-i="' + i + '" value="' + esc(x.name) + '"></td><td><button class="danger" data-act="delHoliday" data-i="' + i + '">삭제</button></td></tr>').join('') +
@@ -2738,6 +2747,12 @@
     if (t.dataset.s) { c[t.dataset.s] = Number(t.value) || 0; log('config', '설정 ' + t.dataset.s + ' = ' + t.value); }
     else if (t.dataset.need) { const k = t.dataset.need; c.need[k] = (c.need[k] || c.need.rnNight).slice(); c.need[k][Number(t.dataset.h)] = Number(t.value) || 0; log('config', '필요 인원 ' + k + ' = ' + c.need[k].join('/')); }
     else if (t.dataset.hol) { c.holidays[Number(t.dataset.i)][t.dataset.hol] = t.value.trim(); }
+    else if (t.dataset.time) {
+      const k = t.dataset.time; c.times = Object.assign({}, c.times || {});
+      const v = (c.times[k] || ['', '']).slice(); v[Number(t.dataset.h)] = t.value || '';
+      if (v[0] || v[1]) c.times[k] = v; else delete c.times[k];
+      log('config', '근무 시간 ' + k + ' = ' + (v[0] || '-') + '~' + (v[1] || '-'));
+    }
     else return;
     markDirty('config'); S.check = {}; render();
   }
@@ -2753,8 +2768,15 @@
     const mk = monthKey();
     busy('다음 달 준비 중…');
     try {
-      for (const t of TYPES) await store.save('archive:' + mk + ':' + t, S.rosters[t], null, S.user).catch(() => {});
-      await store.save('archive:' + mk + ':wishes', { list: S.wishes }, null, S.user).catch(() => {});
+      // 보관본: 이미 있으면 (전에 시작했다 되돌린 경우 등) 지금 것으로 덮어씀. 못 남기면 시작하지 않음
+      const keep = async (key, value) => {
+        try { await store.save(key, value, null, S.user); }
+        catch (e) { if (!e.conflict) throw e; const row = await store.load(key); await store.save(key, value, row ? row.at : null, S.user); }
+      };
+      for (const t of TYPES) await keep('archive:' + mk + ':' + t, S.rosters[t]);
+      await keep('archive:' + mk + ':wishes', { list: S.wishes });
+      await keep('archive:' + mk + ':config', { year: c.year, month: c.month, extraOff: c.extraOff || 0 });
+      S.lastArchived = mk;
       TYPES.forEach(t => {
         const ro = S.rosters[t];
         ro.month = ny + '-' + String(nm).padStart(2, '0');
@@ -2780,12 +2802,37 @@
       }
       S.wishes = []; c.year = ny; c.month = nm; c.extraOff = 0;
       ['config', 'RN', 'AN', 'wishes'].forEach(k => { S.dirty[k] = true; });
-    } finally { idle(); }
+    } catch (e) { toast('시작하지 못했습니다 (지금 표는 그대로): ' + e.message); return false; } finally { idle(); }
     await flush();
     log('config', ny + '년 ' + nm + '월 근무표 시작 (' + mk + ' 보관)');
     S.check = {}; S.tab = 'RN'; render();
     toast(ny + '년 ' + nm + '월 근무표를 만들었습니다.' + (plan ? '' : ' 전입자는 [인원 편집]으로 추가하세요.'));
     return true;
+  }
+
+  // ④를 되돌리기: 시작할 때 보관한 지난달 RN·AN·원티드·월 설정으로 돌아감 (지금 표는 버전 기록에 남김)
+  async function undoNewMonth() {
+    const P = S.prep, from = P && P.done && P.done.from; if (!from) return;
+    const c = S.config, cur = c.year + '년 ' + c.month + '월';
+    if (!confirm(cur + ' 근무표를 시작하기 전으로 되돌립니다.\n\n· RN·AN 근무표와 원티드 표가 보관해 둔 ' + mkLabel(from) + ' 것으로 바뀝니다.\n· 지금 ' + cur + ' 표는 [버전 기록]에 남겨 두니 나중에 다시 꺼낼 수 있습니다.\n· 다음 달 준비 ①~③은 그대로 둡니다.\n\n되돌릴까요?')) return;
+    busy('되돌리는 중…');
+    try {
+      await flush();
+      await snapshot(cur + ' → ' + mkLabel(from) + '로 되돌리기 직전');
+      const rows = {};
+      for (const k of TYPES.concat(['wishes', 'config'])) rows[k] = await store.load('archive:' + from + ':' + k).catch(() => null);
+      if (TYPES.some(t => !rows[t] || !rows[t].value)) throw new Error(mkLabel(from) + ' 보관본을 찾지 못했습니다');
+      TYPES.forEach(t => { S.rosters[t] = rows[t].value; S.dirty[t] = true; });
+      S.wishes = rows.wishes && rows.wishes.value && Array.isArray(rows.wishes.value.list) ? rows.wishes.value.list : []; S.dirty.wishes = true;
+      c.year = Number(from.slice(0, 4)); c.month = Number(from.slice(5));
+      if (rows.config && rows.config.value) c.extraOff = rows.config.value.extraOff || 0;
+      S.dirty.config = true;
+      P.done = null; markDirty('prep');
+      await flush();
+      log('config', cur + ' 시작을 되돌려 ' + mkLabel(from) + ' 근무표로 돌아감');
+      S.check = {}; render();
+      toast(mkLabel(from) + ' 근무표로 되돌렸습니다. 준비가 끝나면 ④를 다시 누르세요.');
+    } catch (e) { toast('되돌리지 못했습니다: ' + e.message); } finally { idle(); }
   }
 
   function download(name, blob) {
