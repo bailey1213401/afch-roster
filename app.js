@@ -1504,7 +1504,7 @@
   }
 
   // 사진으로 입력: 사진을 줄여서 관리자 메일로 보냄 (받는 주소는 Supabase 비밀 값 PHOTO_TO)
-  const PHOTO_MAX = 4, PHOTO_PX = 2400;
+  const PHOTO_MAX = 4, PHOTO_PX = 2576;
   function shrinkPhoto(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -1596,7 +1596,7 @@
       '<h2 style="margin:0 0 6px;font-size:16px">' + what1 + ' 사진으로 입력</h2>' +
       '<p class="note" style="margin:0 0 10px">' + (isStaff ? '다음 달 명단(이름·grade·전입·전출·파견)을 찍어 올리면 <b>관리자 메일</b>로 바로 갑니다.'
         : '고친 근무표를 찍어 올리고 <b>[사진 읽기]</b>를 누르면 Friday가 칸을 읽어 <b>바뀌는 칸을 분홍 테두리</b>로 보여 줍니다. 확인한 뒤 넣으세요. RN·AN이 같이 찍혀 있으면 차례로 보여 줍니다. (한 번 약 50~100원)') +
-      ' 표 전체가 반듯하게, 글자가 또렷하게 나오게 찍어 주세요. (최대 ' + PHOTO_MAX + '장)</p>' +
+      ' <b>폰을 가로로</b> 놓고 표가 화면에 꽉 차게, 반듯하게 찍어 주세요. RN·AN 표는 따로 1장씩 찍으면 더 잘 읽힙니다. 화면 캡처보다 원본 사진이 좋습니다. (최대 ' + PHOTO_MAX + '장)</p>' +
       '<input id="photoFile" type="file" accept="image/*" multiple style="width:100%">' +
       '<div id="photoThumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"></div>' +
       '<label style="display:block;margin-bottom:4px"><b>하고 싶은 말</b> <span class="note">(선택)</span></label>' +
@@ -2109,8 +2109,8 @@
   }
 
   // 사진 자동 읽기 (서버 함수 read-photo → Claude). 서버에 설정이 없으면 null (메일로 대신 보냄)
-  // 읽기용으로 사진을 더 줄임 (Claude는 어차피 약 1600px로 줄여서 봄). 휴대폰 업로드·서버 메모리 부담을 줄임.
-  const READ_PX = 1600;
+  // 읽기용 사진 크기: Claude가 볼 수 있는 최대(긴 변 2576px). 더 크면 줄임. 사진은 1장씩 따로 보냄.
+  const READ_PX = 2576;
   function shrinkB64(b64, px) {
     return new Promise(resolve => {
       const img = new Image();
