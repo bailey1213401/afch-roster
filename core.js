@@ -52,6 +52,7 @@ const MAX_OFF_RUN = 3;        // '휴' 연속 최대 일수 (정기휴가 등 �
 const BLOCK_MIN = 4;          // 연속 근무 최소 일수 (RN·AN)
 const AFTER_BLOCK_OFF = 2;    // 근무 묶음 뒤 최소 휴무 일수
 const NIGHT3_SOFT = 20;       // RN 3N(밤번 3일 연속) 자동 편성 점수: 되도록 피함 (금지는 아님)
+const NIGHT1_SOFT = 30;       // 1N(밤번 하루만) 자동 편성 점수: 밤번은 2일 묶음(NN)이 기본. 3N보다 더 피함
 const NIGHT_GAP = 5;          // 밤번 묶음 사이 최소 간격(일). 사이에는 D·E·휴 등 무엇이든 가능
 const BLOCK_WEIGHT = 70;     // 최소 4일 연속 근무·근무 사이 2일 휴무 점수. 휴무 개수(100)가 먼저라 그보다 작게 둠
 
@@ -200,6 +201,8 @@ function checkRoster(input) {
         add('위반', '연속 밤번', p.name, dayOf(t), '밤번이 ' + nightRun + '일 연속입니다 (' + input.type + '은 최대 ' + maxN + '일).', p.row, colOf(t));
       if (nightRun === 3 && maxN === 3 && inMonth(t))
         add('주의', '3N', p.name, dayOf(t), '밤번 3일 연속(3N)입니다. 되도록 피합니다.', p.row, colOf(t));
+      if (c === 'N' && prev !== 'N' && seq[t + 1] !== undefined && seq[t + 1] !== 'N' && inMonth(t))
+        add('주의', '1N', p.name, dayOf(t), '밤번이 하루만(1N)입니다. 밤번은 2일 묶음(NN)이 기본입니다.', p.row, colOf(t));
 
       if (inMonth(t) && isWork(prev) && isWork(c) && rankOf(c) < rankOf(prev))
         add('위반', '순방향', p.name, dayOf(t), prev + ' 다음 날 ' + c + '는 역방향입니다.', p.row, colOf(t));
@@ -516,6 +519,7 @@ function personPenalty(m, i, cur) {
       if (nightRun >= 3 && t + 3 >= P0 && isWork(third)) pen += HARD;   // 3N 뒤에는 3일 휴무
     }
     if (nightRun === 3 && maxN === 3 && t >= P0) pen += NIGHT3_SOFT;    // RN 3N은 되도록 피함
+    if (c === 'N' && prev !== 'N' && next !== undefined && next !== 'N' && t >= P0) pen += NIGHT1_SOFT;   // 1N은 피함 (NN 기본)
     // 초번 3일 이상 뒤에는 2일 휴무 (밤번은 허용)
     if (eveRun >= 3 && !isEveShift(next)) {
       for (let k = 1; k <= 2; k++) if (t + k >= P0 && isWork(seq[t + k]) && seq[t + k] !== 'N') pen += HARD;
@@ -1976,6 +1980,7 @@ function ruleRowsRaw(need, offTarget) {
     ['공통', '밤번 균등', '위반', '밤번 개수 차이 2개 이상 금지 (선임·차선임·실습·전입/전출/파견 제외)'],
     ['공통', '휴일 근무 균등', '주의', '주말·공휴일 근무 횟수(D·E·N 상관없이)를 같은 그룹(시니어·중간·막내 / 주무관·의무병) 안에서 가급적 고르게 (완전 동등은 아님, 다른 규칙이 먼저. 휴일마다 그룹별 1명 이상이 필요해 그룹끼리는 횟수가 다를 수 있음). ' + HOLI_GAP + '번 이상 차이 나면 검사에서 알림 (2026년 12월부터. 선임·차선임·실습·전입/전출/파견·임부 등 제외)'],
     ['공통', '휴일 낮번 표기', '주의', '휴일 낮번은 1 또는 1비로 표기'],
+    ['공통', '1N', '주의', '밤번은 2일 묶음(NN)이 기본. 하루짜리 밤번(1N)은 되도록 피함 (3N보다 더 피함)'],
     ['RN', '밤번 연속', '위반', '최대 3일 연속 (4일 이상 금지)'],
     ['RN', '3N', '주의', '밤번 3일 연속은 되도록 피함 (금지는 아님)'],
     ['RN', '3N 뒤 휴무', '위반', '3N을 했으면 그 뒤 3일 휴무'],
