@@ -2310,7 +2310,10 @@
     const can = canPrep(), dis = can ? '' : ' disabled';
     // 끝난 단계는 흐리게 (마우스를 올리거나 누르면 또렷하게) — 완료 취소하면 원래 색
     let h = '<style>.card.stepdone{opacity:.5;background:#f3f4f6;transition:opacity .15s}.card.stepdone:hover,.card.stepdone:focus-within{opacity:1}' +
-      '.card.stepdone h2::after{content:"  · 끝난 단계";font-size:12px;font-weight:400;color:#6b7280}</style>';
+      '.card.stepdone h2::after{content:"  · 끝난 단계";font-size:12px;font-weight:400;color:#6b7280}' +
+      // 다음 단계로 넘기는 버튼 = 파랑, 신청 닫기 = 짙은 회색, 다시 열기 = 초록 (보통 버튼은 분홍 그대로)
+      'button.step{background:#2563eb;border-color:#2563eb;color:#fff}button.step:disabled{background:#93a9d8;border-color:#93a9d8}' +
+      'button.wclose{background:#475569;border-color:#475569;color:#fff}button.wopen{background:#16a34a;border-color:#16a34a;color:#fff}</style>';
     if (!S.roles && !store.local) h += '<div class="card"><p class="err">관리자·준비 담당자 명단이 아직 없습니다. Supabase SQL Editor에서 <b>prep.sql</b>을 (관리자 이메일을 넣어) 한 번 돌려 주세요.</p></div>';
     // ④를 누른 직후: 달이 넘어가 [다음 달]이 바뀌어도 되돌리기는 계속 보여 줌
     const J = undoInfo();
@@ -2323,12 +2326,12 @@
       h += '<div class="card"><h2>' + nm + ' 근무표 준비</h2>' +
         '<p class="note">시작하면 아래 순서로 안내합니다. ①~③은 순서 없이 해도 되고, ④는 ①·③이 끝나야 누를 수 있습니다.<br>' +
         '① ' + nm.replace(/^\d+년 /, '') + ' 명단·grade 최신화 (사진 가능) · ② 원티드 받기 (이름 고르기 링크) · ③ ' + S.config.month + '월 근무표 최종본 (사진 가능) · ④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작</p>' +
-        (can ? '<button class="primary" data-act="prepStart">' + nm + ' 근무표 준비 시작</button>' : '<p class="note">관리자가 지정한 준비 담당자만 시작할 수 있습니다.</p>') + '</div>';
+        (can ? '<button class="primary step" data-act="prepStart">' + nm + ' 근무표 준비 시작</button>' : '<p class="note">관리자가 지정한 준비 담당자만 시작할 수 있습니다.</p>') + '</div>';
       return h + (isAdmin() ? rolesCard() : '');
     }
     const st = P.steps || {};
     const done = x => x ? '<span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span>' : '<span class="lv-주의">진행 중</span>';
-    const stepBtn = (k, on, off) => can ? (st[k] ? '<button data-act="prepStep" data-k="' + k + '" data-v="0">' + (off || '완료 취소') + '</button>' : '<button class="primary" data-act="prepStep" data-k="' + k + '" data-v="1">' + (on || '완료 표시') + '</button>') : '';
+    const stepBtn = (k, on, off) => can ? (st[k] ? '<button data-act="prepStep" data-k="' + k + '" data-v="0">' + (off || '완료 취소') + '</button>' : '<button class="primary step" data-act="prepStep" data-k="' + k + '" data-v="1">' + (on || '완료 표시') + '</button>') : '';
     const ph = P.photos || {};
     const phLine = (k, label) => '<div>' + label + ': ' + (ph[k] ? '<span style="color:#2e7d32;font-weight:700">' + (ph[k].read ? '자동으로 읽음 ✓' : '메일로 보냄 ✓') + '</span> <span class="note">' + ph[k].n + '장 · ' + esc(askWhen(ph[k].at)) + ' · ' + esc(ph[k].by) + '</span>' : '<span class="lv-주의">아직 안 올림</span>') + '</div>';
     h += '<div class="card"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p>' +
@@ -2360,7 +2363,7 @@
     // ② 원티드
     h += card(st.wish) + '<h2>② 원티드 받기 ' + (st.wish ? '<span style="color:#2e7d32;font-weight:700">마감 ✓</span> <span class="note">' + esc(askWhen(st.wish.at)) + ' · ' + esc(st.wish.by) + '</span>' : '<span class="lv-주의">받는 중</span>') + '</h2>' +
       '<p class="note">[링크 만들기]를 누르면 위 명단(이름만)이 신청 페이지의 이름 고르기 목록에 올라가고, 단톡방 문구가 복사됩니다. 명단을 고친 뒤에는 다시 눌러 주세요.</p>' +
-      '<div class="bar">' + (can ? '<button class="primary" data-act="prepPublish">원티드 링크 만들기 · 명단 공개</button>' : '') +
+      '<div class="bar">' + (can ? '<button class="primary step" data-act="prepPublish">원티드 링크 만들기 · 명단 공개</button>' : '') +
       '<button data-act="prepGoWish">받은 원티드 보기</button></div>' +
       (P.published ? '<p class="note">명단 공개: ' + esc(askWhen(P.published.at)) + ' · ' + esc(P.published.by) + ' (' + P.published.n + '명) · <a href="' + esc(wishLink(mk)) + '" target="_blank" rel="noopener">신청 페이지 열기</a></p>' : '<p class="note">아직 링크를 만들지 않았습니다.</p>') +
       '<div id="prepDl" style="margin-top:8px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px"><span class="note">마감 불러오는 중…</span></div>' +
@@ -2369,7 +2372,7 @@
     // ③ 이번 달 최종본
     h += card(st.prev) + '<h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
       '<p class="note">위 [사진 올리기]로 최종본 사진을 올리면 Claude가 읽어 RN·AN을 차례로 넣습니다. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
-      (can && !st.prev ? '<div class="bar"><button class="primary" data-act="prepCurrent">✓ 지금 RN·AN 표가 최종본 (사진 없이)</button><span class="note">RN·AN 근무표 탭을 이미 최신으로 고쳐 두었으면 이것만 누르면 됩니다 (크레딧 안 씀).</span></div>' : '') +
+      (can && !st.prev ? '<div class="bar"><button class="primary step" data-act="prepCurrent">✓ 지금 RN·AN 표가 최종본 (사진 없이)</button><span class="note">RN·AN 근무표 탭을 이미 최신으로 고쳐 두었으면 이것만 누르면 됩니다 (크레딧 안 씀).</span></div>' : '') +
       TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">' + (x.current ? '지금 표 사용 ✓' : '넣음 ✓') + '</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
       (st.prev ? '<details style="margin-top:6px"><summary class="note" style="cursor:pointer">다시 넣기 (사진·붙여넣기)</summary>' : '') +
       '<div class="bar">' + (can ? TYPES.map(t => '<button data-act="photo" data-type="' + t + '">' + t + ' 사진 올리기</button><button data-act="prepPaste" data-type="' + t + '">' + t + ' 붙여넣기</button>').join('') : '') +
@@ -2379,7 +2382,7 @@
     const ready = st.staff && st.prev;
     h += card(P.done) + '<h2>④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작 ' + (P.done ? done(P.done) : '') + '</h2>' +
       '<p class="note">' + S.config.month + '월 근무표를 보관하고, ① 명단으로 ' + nm.replace(/^\d+년 /, '') + ' 빈 근무표를 만듭니다. 그다음 원티드 탭에서 받은 원티드를 표에 넣고 자동 편성을 돌리세요.</p>' +
-      (P.done ? (can && P.done.from ? '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(P.done.from)) + ' 근무표로 되돌리기</button><span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(P.done.from)) + ' 표·원티드로 돌아갑니다. 지금 표는 [버전 기록]에 남겨 둡니다.</span></div>' : '') : '<button class="primary" data-act="prepNewMonth"' + (ready && can ? '' : ' disabled') + '>' + nm + ' 근무표 시작</button>' +
+      (P.done ? (can && P.done.from ? '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(P.done.from)) + ' 근무표로 되돌리기</button><span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(P.done.from)) + ' 표·원티드로 돌아갑니다. 지금 표는 [버전 기록]에 남겨 둡니다.</span></div>' : '') : '<button class="primary step" data-act="prepNewMonth"' + (ready && can ? '' : ' disabled') + '>' + nm + ' 근무표 시작</button>' +
         (ready ? '' : ' <span class="note">①·③ 완료 표시가 있어야 누를 수 있습니다.</span>')) + '</div>';
     return h + (isAdmin() ? rolesCard() : '');
   }
@@ -2753,14 +2756,21 @@
     box.innerHTML = '<b>⏰ 마감</b> ' + (!st.published ? '<span class="note">링크를 만들면(명단 공개) 신청이 열리고 마감을 정할 수 있습니다.</span>'
       : (open ? '<span style="color:#2e7d32;font-weight:700">신청 받는 중</span>' : '<span class="lv-위반">마감됨</span>') +
         (st.deadline ? ' · ' + esc(dlLabel(st.deadline)) : ' · <span class="note">마감 일시 없음 (계속 열림)</span>')) +
-      (can && st.published ? '<div class="bar" style="margin:6px 0 0"><input type="datetime-local" id="prepDlIn" value="' + (st.deadline ? dlLocal(st.deadline) : '') + '">' +
-        '<button class="primary" data-act="prepDlSave">마감 저장</button>' +
-        (open ? '<button data-act="prepDlNow">지금 마감</button>' : '<button data-act="prepDlOpen">다시 열기 (마감 없음)</button>') + '</div>' +
-        '<div class="note">마감이 지나면 신청 페이지의 [신청하기]가 닫히고 [모두의 원티드]만 보입니다. 서버에서도 막습니다. 마감되면 ②가 자동으로 완료(흐리게)로 바뀌고, 다시 열면 받는 중으로 돌아옵니다.</div>' : '');
+      (can && st.published ? '<div class="bar" style="margin:6px 0 0"><label>마감 시각 <input type="datetime-local" id="prepDlIn" value="' + (st.deadline ? dlLocal(st.deadline) : '') + '"></label>' +
+        '<span class="note">고르면 바로 저장됩니다</span><span class="sp"></span>' +
+        (open ? '<button class="wclose" data-act="prepDlNow">🔒 원티드 신청 닫기</button>' : '<button class="wopen" data-act="prepDlOpen">🔓 원티드 신청 다시 열기</button>') + '</div>' +
+        (S.dlUndo && S.dlUndo.month === mk ? '<div class="bar" style="margin:4px 0 0"><button data-act="prepDlUndo">↩ 되돌리기</button><span class="note">방금 바꾼 것(' + esc(S.dlUndo.what) + ') 전으로: ' + esc(S.dlUndo.prev ? dlLabel(S.dlUndo.prev) + ' 마감' : '마감 없음') + '</span></div>' : '') +
+        '<div class="note">마감 시각이 지나거나 [원티드 신청 닫기]를 누르면 신청 페이지의 [신청하기]가 닫히고 [모두의 원티드]만 보입니다 (서버에서도 막음). 닫히면 ②가 자동으로 완료(흐리게)로 바뀌고, 다시 열면 받는 중으로 돌아옵니다.</div>' : '');
+    const inp = $('#prepDlIn');
+    if (inp) inp.onchange = () => { if (!inp.value) return; const iso = new Date(inp.value).toISOString(); dlSet(iso, '마감 ' + dlLabel(iso) + '로 저장'); };
   }
-  async function dlSet(iso, note) {
+  async function dlSet(iso, note, undo) {
     if (!S.prep) return;
-    try { await store.setDeadline(S.prep.month, iso); log('prep', mkLabel(S.prep.month) + ' 원티드 ' + note); toast(note); }
+    const mk = S.prep.month, prev = S.wishDl ? S.wishDl[mk] || null : null;
+    try {
+      await store.setDeadline(mk, iso); log('prep', mkLabel(mk) + ' 원티드 ' + note); toast(note);
+      S.dlUndo = undo ? null : { month: mk, prev, what: note };   // 되돌리기 한 번 누르면 그 되돌리기는 지움
+    }
     catch (e) { toast('저장하지 못했습니다: ' + e.message); }
     loadPrepDl();
   }
@@ -2834,17 +2844,13 @@
       P.published = { by: S.user, at: new Date().toISOString(), n: names.length };
       log('prep', mkLabel(P.month) + ' 원티드 명단 공개 (' + names.length + '명)'); markDirty('prep'); render();
       copyText(wishMsg(P.month), '명단을 공개하고 단톡방 문구를 복사했습니다.' + (S.wishDl && S.wishDl[P.month] ? '' : ' 마감 일시도 정해 주세요.'));
-    } else if (act === 'prepDlSave') {
-      const v = ($('#prepDlIn') || {}).value;
-      if (!v) { toast('마감 일시를 골라 주세요.'); return; }
-      const d = new Date(v);
-      if (d.getTime() < Date.now() && !confirm('이미 지난 시각입니다. 바로 마감됩니다. 계속할까요?')) return;
-      dlSet(d.toISOString(), '마감 ' + dlLabel(d.toISOString()) + '로 저장');
     } else if (act === 'prepDlNow') {
-      if (!confirm('지금 바로 원티드 신청을 마감합니다. 신청 페이지는 보기만 됩니다.')) return;
-      dlSet(new Date().toISOString(), '지금 마감');
+      dlSet(new Date().toISOString(), '원티드 신청 닫음');
     } else if (act === 'prepDlOpen') {
-      dlSet(null, '다시 열기 (마감 없음)');
+      dlSet(null, '원티드 신청 다시 엶 (마감 없음)');
+    } else if (act === 'prepDlUndo') {
+      const u = S.dlUndo; if (!u || u.month !== P.month) return;
+      dlSet(u.prev, '되돌림: ' + (u.prev ? dlLabel(u.prev) + ' 마감' : '마감 없음'), true);
     } else if (act === 'prepSay') {
       const out = $('#prepSayOut'); const res = parseSay($('#prepSay').value, P.staff);
       S.prepSay = res.filter(r => !r.err);
