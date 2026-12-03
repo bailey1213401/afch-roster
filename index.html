@@ -203,6 +203,7 @@
     <span class="mode hidden" id="modeTag">이 PC에만 저장 (시험 모드)</span>
     <span class="sp"></span>
     <span class="who" id="who"></span>
+    <button id="btnInstall" class="hidden" title="휴대폰 홈 화면에 앱처럼 추가">📲 홈 화면에 추가</button>
     <button id="btnTour" title="화면을 눌러 가며 사용법 배우기">따라하기</button>
     <button id="btnReload"title="다른 사람이 고친 내용 다시 불러오기">새로고침</button>
     <button id="btnPw">비밀번호 변경</button>
@@ -216,16 +217,24 @@
 
 <div id="install" class="hidden" style="position:fixed;left:8px;right:8px;bottom:8px;z-index:80;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:2px solid #e0457b;border-radius:12px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.15);font-size:14px"></div>
 <script>
-// 📲 휴대폰에서 홈 화면에 추가 안내 (이미 앱으로 열었거나 ✕를 눌렀으면 안 보임)
+// 📲 휴대폰에서 홈 화면에 추가 안내. 처음엔 저절로 한 번, 그 뒤엔 위쪽 [📲 홈 화면에 추가] 단추로 언제든
 (function () {
   var box = document.getElementById('install'), ua = navigator.userAgent || '';
   var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
   var ios = /iPhone|iPad|iPod/i.test(ua), android = /Android/i.test(ua), deferred = null, shown = false;
-  if (standalone || localStorage.getItem('afch-admin:noInstall') || !(ios || android)) return;
+  if (standalone || !(ios || android)) return;
+  var quiet = !!localStorage.getItem('afch-admin:noInstall');
   function show(html) {
     shown = true;
-    box.innerHTML = '<span style="flex:1 1 200px">' + html + '</span><button type="button" data-x="1" title="그만 보기" style="padding:4px 10px">✕</button>';
+    box.innerHTML = '<span style="flex:1 1 200px">' + html + '</span><button type="button" data-x="1" title="닫기" style="padding:4px 10px">✕</button>';
     box.classList.remove('hidden');
+  }
+  function guide() {
+    if (window.AFCH_INAPP) show('📲 <b>카카오톡 안에서는 홈 화면에 추가가 안 됩니다.</b><br><span class="note">' + (ios ? '오른쪽 아래 <b>⋯</b> → <b>Safari로 열기</b>' : '오른쪽 아래(또는 위) <b>⋮</b> → <b>다른 브라우저로 열기</b>') + '를 누른 뒤 추가하세요.</span> <button type="button" data-open="1">' + (ios ? 'Safari로' : '인터넷 앱으로') + ' 열기</button>');
+    else if (deferred) show('📲 <b>홈 화면에 추가</b>하면 앱처럼 바로 열 수 있습니다. <button type="button" class="primary" data-add="1">홈 화면에 추가</button>');
+    else if (ios) show('📲 <b>홈 화면에 추가</b>: Safari 아래 <b>공유(□↑)</b> → <b>홈 화면에 추가</b>를 누르면 앱처럼 열 수 있습니다.');
+    else if (/SamsungBrowser/i.test(ua)) show('📲 <b>홈 화면에 추가</b>: 삼성 인터넷 아래 <b>≡</b> → <b>현재 페이지 추가</b> → <b>홈 화면</b>을 누르면 앱처럼 열 수 있습니다.');
+    else show('📲 <b>홈 화면에 추가</b>: 크롬 오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> (또는 <b>앱 설치</b>)를 누르면 앱처럼 열 수 있습니다.');
   }
   box.addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
@@ -233,20 +242,12 @@
     if (b.dataset.open) { location.href = /KAKAOTALK/i.test(ua) ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href) : 'intent://' + location.href.replace(/^https?:\/\//, '') + '#Intent;scheme=https;action=android.intent.action.VIEW;end'; return; }
     if (b.dataset.add && deferred) { deferred.prompt(); deferred.userChoice.then(function () { deferred = null; box.classList.add('hidden'); }); }
   });
-  if (window.AFCH_INAPP) {
-    show('📲 <b>카카오톡 안에서는 홈 화면에 추가가 안 됩니다.</b><br><span class="note">' + (ios ? '오른쪽 아래 <b>⋯</b> → <b>Safari로 열기</b>' : '오른쪽 아래(또는 위) <b>⋮</b> → <b>다른 브라우저로 열기</b>') + '를 누른 뒤 추가하세요.</span> <button type="button" data-open="1">' + (ios ? 'Safari로' : '인터넷 앱으로') + ' 열기</button>');
-    return;
-  }
-  window.addEventListener('beforeinstallprompt', function (e) {
-    e.preventDefault(); deferred = e;
-    show('📲 <b>홈 화면에 추가</b>하면 앱처럼 바로 열 수 있습니다. <button type="button" class="primary" data-add="1">홈 화면에 추가</button>');
-  });
-  window.addEventListener('appinstalled', function () { box.classList.add('hidden'); });
-  setTimeout(function () {
-    if (shown) return;
-    if (ios) show('📲 <b>홈 화면에 추가</b>: Safari 아래 <b>공유(□↑)</b> → <b>홈 화면에 추가</b>를 누르면 앱처럼 열 수 있습니다.');
-    else /SamsungBrowser/i.test(ua) ? show('📲 <b>홈 화면에 추가</b>: 삼성 인터넷 아래 <b>≡</b> → <b>현재 페이지 추가</b> → <b>홈 화면</b>을 누르면 앱처럼 열 수 있습니다.') : show('📲 <b>홈 화면에 추가</b>: 크롬 오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> (또는 <b>앱 설치</b>)를 누르면 앱처럼 열 수 있습니다. <span class="note">삼성 인터넷은 아래 <b>≡</b> → <b>현재 페이지 추가</b> → <b>홈 화면</b></span>');
-  }, 3000);
+  // 위쪽 단추 (로그인 뒤 머리글에 보임)
+  var hb = document.getElementById('btnInstall');
+  if (hb) { hb.classList.remove('hidden'); hb.onclick = function () { if (deferred && !window.AFCH_INAPP) { deferred.prompt(); deferred.userChoice.then(function () { deferred = null; }); } else guide(); }; }
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; if (!quiet && !window.AFCH_INAPP) guide(); });
+  window.addEventListener('appinstalled', function () { box.classList.add('hidden'); if (hb) hb.classList.add('hidden'); });
+  setTimeout(function () { if (!shown && !quiet) guide(); }, 3000);
 })();
 </script>
 

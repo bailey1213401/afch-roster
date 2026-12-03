@@ -74,6 +74,10 @@
           const { data, error } = await sb.from('roster_wish_inbox').select('*').eq('month', month).order('id', { ascending: true });
           if (error) throw error; return data;
         },
+        // 신청 화면 💬 담당자에게 한마디 (wish_msg.sql)
+        async msgs() { const { data, error } = await sb.from('roster_wish_msg').select('*').order('id', { ascending: false }).limit(200); if (error) throw error; return data; },
+        async msgDone(id, by, v) { const { error } = await sb.from('roster_wish_msg').update({ done: v, done_by: v ? by : null }).eq('id', id); if (error) throw error; },
+        async msgDelete(id) { const { error } = await sb.from('roster_wish_msg').delete().eq('id', id); if (error) throw error; },
         async inboxDone(id, by) { const { error } = await sb.from('roster_wish_inbox').update({ done: true, done_by: by }).eq('id', id); if (error) throw error; },
         async inboxDelete(id) { const { error } = await sb.from('roster_wish_inbox').delete().eq('id', id); if (error) throw error; },
         // 원티드 초기화·되돌리기 (wish_reset.sql)
@@ -157,6 +161,9 @@
         return out.sort((a, b) => (a.key < b.key ? 1 : -1));
       },
       async inbox(month) { return (get('inbox') || []).filter(x => x.month === month); },
+      async msgs() { return (get('wishmsg') || []).slice().reverse(); },
+      async msgDone(id, by, v) { const l = get('wishmsg') || []; l.forEach(x => { if (x.id === id) { x.done = v; x.done_by = v ? by : null; } }); put('wishmsg', l); },
+      async msgDelete(id) { put('wishmsg', (get('wishmsg') || []).filter(x => x.id !== id)); },
       async inboxDone(id, by) { const l = get('inbox') || []; l.forEach(x => { if (x.id === id) { x.done = true; x.done_by = by; } }); put('inbox', l); },
       async inboxDelete(id) { put('inbox', (get('inbox') || []).filter(x => x.id !== id)); },
       async inboxDeleteMonth(month) { put('inbox', (get('inbox') || []).filter(x => x.month !== month)); },
@@ -743,6 +750,7 @@
     else if (act === 'inboxReload') loadInbox();
     else if (act === 'wishReset') wishReset();
     else if (act === 'wishText') wishTextRead();
+    else if (act === 'msgDone' || act === 'msgDel' || act === 'msgAll') msgAct(act, el.dataset.id, el.dataset.v);
     else if (act === 'wishUndo') wishUndo(el.dataset.key);
     else if (act === 'wishMiss') wishMiss(Number(el.dataset.i));
     else if (act === 'wishHit') wishHit(Number(el.dataset.i));
@@ -1954,7 +1962,8 @@
     setTimeout(loadInbox, 0);
     if (!S.missLoaded) setTimeout(loadMiss, 0);
     const staffNow = staffAll(), mk = monthKey();
-    let h = inboxCard() + '<div class="card"><h2>원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
+    if (isAdmin()) setTimeout(loadMsgs, 0);
+    let h = (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' : '') + inboxCard() + '<div class="card"><h2>원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
       '<p class="note">꼭 들어줘야 하는 휴가·휴무·근무(1·2순위로 확정된 것)는 근무표 칸에 직접 넣고 [원티드 순위]를 고르세요 — 그 칸은 자동 편성이 바꾸지 않습니다.<br>' +
       '여기 표는 "되면 좋은 것"입니다. 희망 = 그날 이 근무였으면, 금지 = 그날 이 근무는 빼 달라. 코드는 D·E·N·휴, 여러 개면 쉼표(예: 휴,N). 순위가 높을수록 더 지킵니다.</p>' +
       '<p class="note">원티드는 기본이 <b style="color:#2e7d32">반영</b>입니다. 못 들어준 것은 <b>[미반영]</b>을 눌러 사유를 남기세요 — 아래 <b>미반영 기록</b>에 사람별로 쌓여 다음에 챙길 때 봅니다. ' +
@@ -1981,6 +1990,33 @@
     });
     h += '</tbody></table><div class="bar" style="margin-top:10px"><button data-act="addWish">줄 추가</button></div></div>';
     return h + missCard();
+  }
+
+  // ---------- 💬 간호사 의견 (신청 화면 [담당자에게 한마디]) — 관리자만 봄 ----------
+  async function loadMsgs() {
+    const box = $('#wishMsg'); if (!box) return;
+    let list;
+    try { list = await store.msgs(); } catch (e) {
+      box.innerHTML = '<h2>💬 간호사 의견</h2><p class="note">아직 준비 전입니다. Supabase SQL Editor에서 <b>wish_msg.sql</b>을 한 번 돌려 주세요. (' + esc(e.message) + ')</p>'; return;
+    }
+    S.msgs = list;
+    const open = list.filter(x => !x.done).length;
+    const when = x => new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    box.innerHTML = '<h2>💬 간호사 의견 <span class="note">안 읽은 것 ' + open + '건 · 전체 ' + list.length + '건</span></h2>' +
+      (list.length ? '<table class="list"><thead><tr><th style="width:110px">받은 시각</th><th style="width:110px">이름</th><th>내용</th><th style="width:150px"></th></tr></thead><tbody>' +
+        list.slice(0, S.msgAll ? 200 : 10).map(x => '<tr style="' + (x.done ? 'opacity:.5' : '') + '"><td>' + esc(when(x)) + '</td><td>' + esc(x.name || '(익명)') + '</td><td style="white-space:pre-wrap">' + esc(x.text) + '</td>' +
+          '<td style="white-space:nowrap"><button data-act="msgDone" data-id="' + x.id + '" data-v="' + (x.done ? 0 : 1) + '">' + (x.done ? '안 읽음으로' : '읽음 ✓') + '</button> <button class="danger" data-act="msgDel" data-id="' + x.id + '">삭제</button></td></tr>').join('') + '</tbody></table>' +
+        (list.length > 10 && !S.msgAll ? '<div class="bar" style="margin-top:6px"><button data-act="msgAll">전부 보기 (' + list.length + '건)</button></div>' : '')
+        : '<p class="note">아직 받은 의견이 없습니다. 신청 화면 맨 아래 [💬 담당자에게 한마디]로 보낼 수 있습니다.</p>');
+  }
+  async function msgAct(act, id, v) {
+    const x = (S.msgs || []).find(m => String(m.id) === String(id)); if (!x && act !== 'msgAll') return;
+    try {
+      if (act === 'msgAll') S.msgAll = true;
+      else if (act === 'msgDone') await store.msgDone(x.id, S.user, v === '1');
+      else if (act === 'msgDel') { if (!confirm((x.name || '익명') + '의 의견을 지울까요? 되돌릴 수 없습니다.')) return; await store.msgDelete(x.id); }
+    } catch (e) { toast('처리하지 못했습니다: ' + e.message); }
+    loadMsgs();
   }
 
   // ---------- 원티드 미반영 기록 (누적, roster_kv 'wishmiss'). 지금은 기록만 — 자동 편성에는 쓰지 않음 ----------

@@ -208,8 +208,47 @@
     <div class="rs-wrap"><table class="rs" id="rsTable"></table></div>
     <div class="note" style="margin-top:6px">표를 손가락으로 좌우로 밀어 보세요. 담당자가 공지한 최종본만 보입니다.</div>
   </div>
+  <details id="msg" class="card" style="margin-top:4px">
+    <summary style="cursor:pointer;font-weight:700">💬 담당자에게 한마디 <span class="note" style="font-weight:400">(근무표·원티드·이 화면에 대한 의견, 불편한 점)</span></summary>
+    <div style="margin-top:8px">
+      <input type="text" id="msgName" maxlength="40" placeholder="이름 (비워 두면 익명)" style="margin-bottom:6px">
+      <textarea id="msgText" maxlength="1000" placeholder="예: 달력에서 날짜 끌기가 잘 안 돼요 / 1월 2주차 N이 너무 몰려 있어요"></textarea>
+      <button type="button" id="msgSend" class="primary" style="margin-top:8px">보내기</button>
+      <div class="note" id="msgOut" style="margin-top:6px">담당자(관리자)만 볼 수 있습니다. 다른 사람에게는 보이지 않습니다.</div>
+    </div>
+  </details>
 </div>
 
+<script>
+// 💬 담당자에게 한마디: 로그인 없이 보내기만 (roster_wish_msg). 관리자만 읽음
+(function () {
+  var CFG = window.APP_CONFIG || {}, $ = function (s) { return document.querySelector(s); };
+  var box = $('#msg'); if (!box) return;
+  box.addEventListener('toggle', function () { if (box.open && !$('#msgName').value) $('#msgName').value = localStorage.getItem('afch-wish:me') || ''; });
+  $('#msgSend').onclick = async function () {
+    var text = $('#msgText').value.trim(), name = $('#msgName').value.trim();
+    if (!text) { $('#msgOut').textContent = '내용을 적어 주세요.'; return; }
+    var last = +localStorage.getItem('afch-wish:msgAt') || 0;
+    if (Date.now() - last < 30000) { $('#msgOut').textContent = '방금 보냈습니다. 30초 뒤에 다시 보내 주세요.'; return; }
+    var b = $('#msgSend'); b.disabled = true; b.textContent = '보내는 중…';
+    try {
+      var row = { name: name || null, text: text };
+      if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
+        var sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+        var r = await sb.from('roster_wish_msg').insert(row);
+        if (r.error) throw r.error;
+      } else {   // 시험 모드: 이 브라우저에만
+        var l = []; try { l = JSON.parse(localStorage.getItem('afch-roster:wishmsg')) || []; } catch (e) { l = []; }
+        l.push(Object.assign({ id: Date.now(), at: new Date().toISOString(), done: false }, row)); localStorage.setItem('afch-roster:wishmsg', JSON.stringify(l));
+      }
+      localStorage.setItem('afch-wish:msgAt', String(Date.now()));
+      $('#msgText').value = ''; $('#msgOut').innerHTML = '<b style="color:#2e7d32">보냈습니다. 고맙습니다!</b>';
+    } catch (e) {
+      $('#msgOut').textContent = '보내지 못했습니다. 잠시 뒤 다시 눌러 주세요. (' + (e.message || e) + ')';
+    } finally { b.disabled = false; b.textContent = '보내기'; }
+  };
+})();
+</script>
 <script>
 // 📲 홈 화면에 추가 안내 (이미 앱으로 열었거나 ✕를 눌렀으면 안 보임)
 (function () {
