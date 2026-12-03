@@ -1,10 +1,11 @@
 {
-  "name": "응급실 근무표",
-  "short_name": "근무표",
+  "name": "AFCH Duty",
+  "short_name": "AFCH Duty",
+  "description": "국군수도병원 응급실 간호 근무표 · by Friday",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#fff5f9",
+  "background_color": "#161a33",
   "theme_color": "#e0457b",
   "lang": "ko",
   "icons": [

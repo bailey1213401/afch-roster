@@ -1,6 +1,6 @@
 // 홈 화면 앱(PWA)용. 항상 인터넷의 최신 파일을 먼저 쓰고, 끊겼을 때만 저장본을 보여 줍니다.
 // Supabase 등 다른 주소로 가는 요청은 건드리지 않습니다.
-const CACHE = 'afch-roster-v1';
+const CACHE = 'afch-roster-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => {

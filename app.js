@@ -466,7 +466,7 @@
       '<button data-act="check" data-type="' + type + '">규칙 검사</button>' +
       '<button data-act="clearAuto" data-type="' + type + '">자동 편성 지우기</button>' +
       '<button class="primary" data-act="generate" data-type="' + type + '">' + type + ' 자동 편성</button>' +
-      '<button class="primary" data-act="chat" data-type="' + type + '" title="예: 15일 N이 한 명 부족해 / 김지현 20일 휴로 / 이재영 일직 한 번만">💬 말로 고치기</button>' +
+      '<button class="primary" data-act="chat" data-type="' + type + '" title="예: 15일 N이 한 명 부족해 / 김지현 20일 휴로 / 이재영 일직 한 번만">💬 Friday에게 말하기</button>' +
       '<button data-act="staff" data-type="' + type + '">인원 편집</button>' +
       '<button data-act="paste" data-type="' + type + '" title="엑셀에서 복사한 표나, 사진을 Claude가 읽어 준 글자를 붙여 넣어 한 번에 입력">붙여넣기로 입력</button>' +
       '<button data-act="photo" data-type="' + type + '" title="고친 근무표 사진을 찍어 올리면 관리자 메일로 바로 갑니다">사진으로 입력</button>' +
@@ -1146,7 +1146,10 @@
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
     el.innerHTML = '<div class="box" style="text-align:left;width:min(720px,96vw);max-height:94vh;display:flex;flex-direction:column">' +
-      '<h2 style="margin:0 0 4px;font-size:16px">💬 ' + type + ' ' + S.config.month + '월 근무표 말로 고치기</h2>' +
+      '<div style="display:flex;align-items:center;gap:10px;margin:-4px -4px 8px;padding:10px 12px;border-radius:10px;background:radial-gradient(circle at 20% 30%,#3a2048,#161a33);color:#fff">' +
+      '<div style="width:38px;height:38px;border-radius:50%;border:3px solid #e0457b;display:flex;align-items:center;justify-content:center;font:700 15px \'Segoe UI\',sans-serif;color:#ff8fb1;flex:none">F</div>' +
+      '<div><div style="font:500 20px/1.1 Georgia,\'Times New Roman\',serif;letter-spacing:.3px">Friday</div><div style="font-size:12px;color:#cfc8de">윤성님의 근무표 비서 · ' + type + ' ' + S.config.month + '월</div></div>' +
+      '<span style="margin-left:auto;display:flex;align-items:center;gap:6px;font:11px Georgia,serif;letter-spacing:1px;color:#9f98b3">powered by <img src="blackstone.png" alt="Blackstone" style="height:20px;border-radius:2px"></span></div>' +
       '<p class="note" style="margin:0 0 6px">예: "15일 N이 한 명 부족해", "20일 낮번이 너무 많아", "김지현 20일 휴로 바꿔", "이재영 일직은 한 번만", "정경산·이금희 같은 날 근무 안 되게". ' +
       'Claude가 바꿀 칸을 제안하면 <b>분홍 테두리</b>로 보여 주고, [이대로 넣기]를 눌러야 들어갑니다. 편성 방식 자체를 바꾸는 요청은 관리자에게 피드백으로 보냅니다.</p>' +
       '<div id="chatLog" style="overflow:auto;flex:1 1 auto;min-height:120px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fffafc"></div>' +
@@ -1162,7 +1165,7 @@
         (m.v && !m.used && (m.v.cells.length || m.v.duty.length || m.v.exceptions.length || m.v.pairs.length) ? '<div class="bar" style="margin-top:6px"><button class="primary" data-apply="' + i + '">이대로 넣기</button></div>' : '') +
         (m.feedback && !m.fbSent ? '<div style="margin-top:6px;padding:6px;background:#fff3a0;border-radius:6px">지금 기능으로는 바로 못 바꾸는 요청입니다: ' + esc(m.feedback) + '<br><button data-fb="' + i + '">관리자에게 피드백으로 보내기</button></div>' : '') +
         (m.used ? '<div class="note" style="color:#2e7d32">✓ 넣었습니다</div>' : '') + (m.fbSent ? '<div class="note" style="color:#2e7d32">✓ 피드백으로 보냈습니다</div>' : ''))).join('')
-        : '<p class="note" style="margin:0">무엇을 고칠까요?</p>';
+        : bubble('ai', '안녕하세요, 윤성님의 근무표 비서 <b>Friday</b>입니다.<br>' + type + ' ' + S.config.month + '월 근무표 ' + S.rosters[type].staff.length + '명 · ' + monthDays().length + '일을 모두 확인했습니다. 무엇을 도와드릴까요?');
       $('#chatLog').scrollTop = 1e9;
     };
     draw();
@@ -1173,7 +1176,8 @@
       const text = $('#chatIn').value.trim(); if (!text) return;
       const last = log1.filter(m => m.who === 'ai').pop(), lastMe = log1.filter(m => m.who === 'me').pop();
       log1.push({ who: 'me', text }); $('#chatIn').value = ''; draw();
-      $('#chatSend').disabled = true; busy('Claude가 생각하는 중…', '보통 10~20초');
+      $('#chatSend').disabled = true;
+      busy('Friday가 근무표를 분석하고 있습니다…', S.rosters[type].staff.length + '명 × ' + monthDays().length + '일 = ' + (S.rosters[type].staff.length * monthDays().length).toLocaleString() + '칸 확인 중 · 보통 10~20초');
       try {
         const ctx = chatContext(type);
         const body = { kind: 'edit', type, text, month: monthKey(), days: monthDays().length, table: ctx.table, rules: ctx.rules,
@@ -1699,7 +1703,7 @@
         for (const [k, subj, label, todo] of jobs) {
           const list = photos[k];
           // 먼저 Claude가 사진을 읽음. 서버에 설정이 없으면 예전처럼 관리자 메일로 보냄.
-          busy('사진 읽는 중… (30초~1분)', label + ' ' + list.length + '장');
+          busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · 표 구조·이름·근무 코드 인식 중 (30초~1분)');
           const r = await readPhoto(k === 'prev' ? 'roster' : 'staff', list.map(p => p.b64));
           if (r) {
             got[k] = r.text; if (r.usage) cost.push(r.usage);
@@ -1761,7 +1765,12 @@
       String(got.prev).split(/\r?\n/).forEach(l => { const m = l.match(/^\s*(RN|AN)\t(.*)$/); if (m && by[m[1]]) by[m[1]].push(m[2]); });
       TYPES.forEach(t => {
         if (!by[t].length) return;
-        steps.push(next => { S.tab = t; render(); pasteDialog(t, { text: by[t].join('\n'), then: next, note: 'Claude가 사진에서 읽은 글자입니다. <b>바뀌는 칸을 사진과 비교</b>한 뒤 넣으세요. (? 는 못 읽은 칸 → 그대로 둠)' }); });
+        const cells = by[t].reduce((a, l) => a + l.split('\t').length - 1, 0);
+        const unk = by[t].reduce((a, l) => a + l.split('\t').slice(1).filter(x => x.trim() === '?').length, 0);
+        const report = '<div style="margin:2px 0 6px;padding:8px 10px;border-radius:8px;background:linear-gradient(90deg,#161a33,#3a2048);color:#fff;font-size:13px">' +
+          '<b style="color:#ff8fb1;font:500 15px Georgia,serif">Friday</b> · 분석 완료 — ' + t + ' <b>' + by[t].length + '명</b> · <b>' + cells.toLocaleString() + '칸</b> 인식' +
+          (unk ? ' · <span style="color:#fff3a0">확인 필요 ' + unk + '칸</span>' : ' · 모든 칸 인식') + '</div>';
+        steps.push(next => { S.tab = t; render(); pasteDialog(t, { text: by[t].join('\n'), then: next, note: report + '<b>분홍 테두리 칸을 사진과 비교</b>한 뒤 넣으세요. (노란 ? 칸은 못 읽어서 그대로 둡니다)' }); });
       });
     }
     if (got.staff) steps.push(next => { S.tab = 'prep'; render(); staffReadDialog(got.staff, next); });
@@ -1793,6 +1802,9 @@
     const gone = old.filter(p => p.name && !rows.some(r => r.type === p.type && findOld(r.type, r.name) === p));
     el.innerHTML = '<div class="box" style="text-align:left;width:min(560px,95vw);max-height:92vh;display:flex;flex-direction:column">' +
       '<h2 style="margin:0 0 6px;font-size:16px">' + esc(mkLabel(P.month)) + ' 명단: 사진에서 읽은 결과</h2>' +
+      '<div style="margin:0 0 6px;padding:8px 10px;border-radius:8px;background:linear-gradient(90deg,#161a33,#3a2048);color:#fff;font-size:13px">' +
+      '<b style="color:#ff8fb1;font:500 15px Georgia,serif">Friday</b> · 분석 완료 — RN ' + rows.filter(r => r.type === 'RN').length + '명 (' + secs.length + '구역) · AN ' + rows.filter(r => r.type === 'AN').length + '명' +
+      ' · 새 사람 ' + rows.filter(r => !findOld(r.type, r.name)).length + ' · 빠지는 사람 ' + gone.length + (says.length ? ' · 기간 메모 ' + says.length + '건' : '') + '</div>' +
       '<p class="note" style="margin:0 0 8px">굵은 실선으로 나뉜 구역마다 grade를 골라 주세요. 사진과 비교한 뒤 [이대로 바꾸기]를 누르면 ① 명단 표가 이 순서로 바뀝니다. (이미 적은 기간·빠지는 날은 그대로 둡니다)</p>' +
       '<div style="overflow:auto;flex:1 1 auto;min-height:0">' +
       secs.map(s => '<div style="margin-bottom:8px"><b>RN ' + s + '구역</b> → <select data-sec="' + s + '">' + gl.map(g => '<option' + (g === pick[s] ? ' selected' : '') + '>' + esc(g) + '</option>').join('') + '</select><br>' +
