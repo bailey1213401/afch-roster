@@ -1055,7 +1055,7 @@
     closePicker();
     const ym = String(S.config.year % 100) + '년 ' + S.config.month + '월';
     const isStaff = what === 'staff';
-    const what1 = isStaff ? nextMonthLabel().slice(2) + ' 명단' : ym + ' ' + type + ' 근무표';
+    const what1 = isStaff ? nextMonthLabel().replace(/^\d+년 /, '') + ' 명단' : ym + ' ' + type + ' 근무표';
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
     el.innerHTML = '<div class="box" style="text-align:left;width:min(480px,94vw)">' +
@@ -1342,18 +1342,22 @@
     if (!P) {
       h += '<div class="card"><h2>' + nm + ' 근무표 준비</h2>' +
         '<p class="note">시작하면 아래 순서로 안내합니다. ①~③은 순서 없이 해도 되고, ④는 ①·③이 끝나야 누를 수 있습니다.<br>' +
-        '① ' + nm.slice(2) + ' 명단·grade 최신화 (사진 가능) · ② 원티드 받기 (이름 고르기 링크) · ③ ' + S.config.month + '월 근무표 최종본 (사진 가능) · ④ ' + nm.slice(2) + ' 근무표 시작</p>' +
+        '① ' + nm.replace(/^\d+년 /, '') + ' 명단·grade 최신화 (사진 가능) · ② 원티드 받기 (이름 고르기 링크) · ③ ' + S.config.month + '월 근무표 최종본 (사진 가능) · ④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작</p>' +
         (can ? '<button class="primary" data-act="prepStart">' + nm + ' 근무표 준비 시작</button>' : '<p class="note">관리자가 지정한 준비 담당자만 시작할 수 있습니다.</p>') + '</div>';
       return h + (isAdmin() ? rolesCard() : '');
     }
     const st = P.steps || {};
     const done = x => x ? '<span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span>' : '<span class="lv-주의">진행 중</span>';
     const stepBtn = (k, on, off) => can ? (st[k] ? '<button data-act="prepStep" data-k="' + k + '" data-v="0">' + (off || '완료 취소') + '</button>' : '<button class="primary" data-act="prepStep" data-k="' + k + '" data-v="1">' + (on || '완료 표시') + '</button>') : '';
-    h += '<div class="card"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p></div>';
+    const ph = P.photos || {};
+    const phLine = (k, label) => '<div>' + label + ': ' + (ph[k] ? '<span style="color:#2e7d32;font-weight:700">보냄 ✓</span> <span class="note">' + ph[k].n + '장 · ' + esc(askWhen(ph[k].at)) + ' · ' + esc(ph[k].by) + '</span>' : '<span class="lv-주의">아직 안 올림</span>') + '</div>';
+    h += '<div class="card"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p>' +
+      phLine('prev', S.config.month + '월 근무표 최종본 사진') + phLine('staff', nm.replace(/^\d+년 /, '') + ' 명단(grade) 사진') +
+      (can && !P.done ? '<div class="bar" style="margin-top:8px"><button class="primary" data-act="prepPhotos">사진 올리기</button><span class="note">올린 사진은 관리자가 읽어서 아래 ①·③에 넣습니다.</span></div>' : '') + '</div>';
 
     // ① 명단
     const cnt = t => P.staff.filter(p => p.type === t).length;
-    h += '<div class="card"><h2>① ' + nm.slice(2) + ' 명단·grade ' + done(st.staff) + '</h2>' +
+    h += '<div class="card"><h2>① ' + nm.replace(/^\d+년 /, '') + ' 명단·grade ' + done(st.staff) + '</h2>' +
       '<p class="note">' + S.config.month + '월 명단에서 전출·전역(출·역)한 사람을 빼고 가져왔습니다. 전입자 추가, grade(막내 등) 변경, 전출자 삭제를 하세요. 명단 사진을 올리면 관리자 메일로 갑니다.</p>' +
       '<table class="list"><thead><tr><th>#</th><th>RN/AN</th><th>grade</th><th>직책</th><th>이름</th><th>기간·빠지는 날</th><th></th></tr></thead><tbody>' +
       P.staff.map((p, i) => '<tr data-pi="' + i + '"><td>' + (i + 1) + '</td>' +
@@ -1381,14 +1385,14 @@
 
     // ③ 이번 달 최종본
     h += '<div class="card"><h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
-      '<p class="note">간호가 고친 ' + S.config.month + '월 근무표를 사진으로 올리거나(관리자 메일로 감), 엑셀에서 복사해 붙여 넣으세요. 마지막 5일은 ' + nm.slice(2) + ' 편성의 "전월 말"이 됩니다.</p>' +
+      '<p class="note">간호가 고친 ' + S.config.month + '월 근무표를 사진으로 올리거나(관리자 메일로 감), 엑셀에서 복사해 붙여 넣으세요. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다.</p>' +
       '<div class="bar">' + (can ? TYPES.map(t => '<button data-act="photo" data-type="' + t + '">' + t + ' 사진 올리기</button><button data-act="prepPaste" data-type="' + t + '">' + t + ' 붙여넣기</button>').join('') : '') +
       '<span class="sp"></span>' + stepBtn('prev') + '</div></div>';
 
     // ④ 시작
     const ready = st.staff && st.prev;
-    h += '<div class="card"><h2>④ ' + nm.slice(2) + ' 근무표 시작 ' + (P.done ? done(P.done) : '') + '</h2>' +
-      '<p class="note">' + S.config.month + '월 근무표를 보관하고, ① 명단으로 ' + nm.slice(2) + ' 빈 근무표를 만듭니다. 그다음 원티드 탭에서 받은 원티드를 표에 넣고 자동 편성을 돌리세요.</p>' +
+    h += '<div class="card"><h2>④ ' + nm.replace(/^\d+년 /, '') + ' 근무표 시작 ' + (P.done ? done(P.done) : '') + '</h2>' +
+      '<p class="note">' + S.config.month + '월 근무표를 보관하고, ① 명단으로 ' + nm.replace(/^\d+년 /, '') + ' 빈 근무표를 만듭니다. 그다음 원티드 탭에서 받은 원티드를 표에 넣고 자동 편성을 돌리세요.</p>' +
       (P.done ? '' : '<button class="primary" data-act="prepNewMonth"' + (ready && can ? '' : ' disabled') + '>' + nm + ' 근무표 시작</button>' +
         (ready ? '' : ' <span class="note">①·③ 완료 표시가 있어야 누를 수 있습니다.</span>')) + '</div>';
     return h + (isAdmin() ? rolesCard() : '');
@@ -1456,6 +1460,75 @@
     catch (e) { toast('저장하지 못했습니다. 관리자만 바꿀 수 있습니다. (' + e.message + ')'); }
   }
 
+  // [준비 시작] 직후 뜨는 사진 창: 이번 달 근무표 최종본 + 다음 달 명단(grade) — 관리자 메일로 보냄
+  function prepPhotoDialog() {
+    const P = S.prep; if (!P) return;
+    closePicker();
+    const nm = nextMonthLabel(), cm = S.config.month + '월';
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    const slot = (k, title, note) => '<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:10px">' +
+      '<b>' + title + '</b>' + ((P.photos || {})[k] ? ' <span class="note">(이미 보냄 · 다시 보내도 됩니다)</span>' : '') +
+      '<p class="note" style="margin:2px 0 6px">' + note + '</p>' +
+      '<input data-slot="' + k + '" type="file" accept="image/*" multiple style="width:100%">' +
+      '<div data-thumbs="' + k + '" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div></div>';
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(520px,94vw);max-height:92vh;overflow:auto">' +
+      '<h2 style="margin:0 0 6px;font-size:16px">' + nm + ' 준비: 사진 올리기</h2>' +
+      '<p class="note" style="margin:0 0 10px">두 가지를 찍어 올려 주세요. 표 전체가 반듯하게, 글자가 또렷하게 나오면 됩니다. (각 ' + PHOTO_MAX + '장까지)</p>' +
+      slot('prev', '1. ' + cm + ' 근무표 최종본 (RN·AN)', '간호에서 마지막으로 고친 ' + cm + ' 근무표입니다.') +
+      slot('staff', '2. ' + nm.replace(/^\d+년 /, '') + ' 명단 (grade)', 'grade는 평소처럼 <b>굵은 실선으로 나눈 그대로</b> 찍으면 됩니다. 전입·전출·파견·휴가도 적혀 있으면 같이 읽습니다.') +
+      '<label style="display:block;margin-bottom:4px"><b>하고 싶은 말</b> <span class="note">(선택)</span></label>' +
+      '<input id="ppMemo" type="text" maxlength="300" placeholder="예: 김지현 1월 5일 전입, 15일 이후만 고쳤습니다" style="width:100%">' +
+      '<div class="err" id="ppErr"></div>' +
+      '<div class="bar" style="margin:14px 0 0;justify-content:flex-end"><button data-b="close">나중에</button><button class="primary" data-b="send" disabled>보내기</button></div></div>';
+    document.body.appendChild(el);
+    const photos = { prev: [], staff: [] };
+    const sendBtn = el.querySelector('[data-b=send]');
+    el.addEventListener('change', async e => {
+      const k = e.target.dataset.slot; if (!k) return;
+      const files = Array.from(e.target.files || []).filter(f => /^image\//.test(f.type));
+      $('#ppErr').textContent = ''; photos[k] = []; el.querySelector('[data-thumbs="' + k + '"]').innerHTML = '';
+      if (files.length > PHOTO_MAX) { $('#ppErr').textContent = '사진은 한 칸에 ' + PHOTO_MAX + '장까지입니다.'; e.target.value = ''; }
+      else if (files.length) {
+        busy('사진 줄이는 중…');
+        try { photos[k] = await Promise.all(files.map(shrinkPhoto)); } catch (err) { $('#ppErr').textContent = err.message; photos[k] = []; } finally { idle(); }
+        el.querySelector('[data-thumbs="' + k + '"]').innerHTML = photos[k].map(p => '<img src="' + p.data + '" alt="" style="height:80px;border:1px solid var(--line);border-radius:6px">').join('');
+      }
+      sendBtn.disabled = !(photos.prev.length || photos.staff.length);
+    });
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      if (b.dataset.b === 'close') { el.remove(); return; }
+      const memo = $('#ppMemo').value.trim(), stampName = stamp();
+      const jobs = [['prev', '[근무표 사진] ' + cm + ' 최종본', cm + ' 근무표 최종본', '사진을 Claude에 올려 "붙여넣기용 글자"를 받은 뒤, [다음 달 준비] ③ 붙여넣기로 넣으세요.'],
+        ['staff', '[명단 사진] ' + nm.replace(/^\d+년 /, '') + ' 명단', nm.replace(/^\d+년 /, '') + ' 명단', '사진을 Claude에 올려 명단(굵은 실선 = grade 구분)을 읽은 뒤, [다음 달 준비] ① 명단 표를 고치세요.']].filter(j => photos[j[0]].length);
+      el.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
+      try {
+        for (const [k, subj, label, todo] of jobs) {
+          const list = photos[k];
+          busy('보내는 중…', label + ' ' + list.length + '장');
+          if (!store.local) {
+            const files = list.map((p, i) => ({ filename: label + ' 사진 ' + stampName + (list.length > 1 ? ' (' + (i + 1) + ')' : '') + '.jpg', file: p.b64 }));
+            const body = label + ' 사진입니다.\n\n보낸 사람: ' + S.user + '\n사진: ' + list.length + '장' + (memo ? '\n하고 싶은 말: ' + memo : '') + '\n\n할 일: ' + todo;
+            const { data, error } = await store.sb.functions.invoke('send-roster', { body: { kind: 'photo', subject: subj + ' · ' + S.user + ' · ' + list.length + '장', body, files } });
+            if (error) throw error;
+            if (!data || !data.ok) throw new Error((data && data.error) || '알 수 없는 오류');
+          }
+          (P.photos = P.photos || {})[k] = { by: S.user, at: new Date().toISOString(), n: list.length };
+          log('prep', label + ' 사진 보냄 (' + list.length + '장)');
+        }
+        markDirty('prep'); el.remove(); render();
+        toast(store.local ? '시험 모드라 메일은 보내지 않고 기록만 했습니다.' : '사진을 관리자 메일로 보냈습니다.');
+      } catch (err) {
+        let m = String((err && err.message) || err);
+        if (err && err.context && err.context.json) { try { const j = await err.context.json(); m = j.error || j.message || m; } catch (z) { /* 무시 */ } }
+        $('#ppErr').innerHTML = '보내지 못했습니다.<br><span class="note">' + esc(m) + '</span>';
+        el.querySelectorAll('button,input').forEach(z => { z.disabled = false; });
+        markDirty('prep'); render();
+      } finally { idle(); }
+    });
+  }
+
   async function loadPrepCount() {
     const box = $('#prepWishCount'); if (!box || !S.prep) return;
     let list;
@@ -1481,16 +1554,16 @@
     if (!canPrep()) { toast('관리자가 지정한 준비 담당자만 할 수 있습니다.'); return; }
     if (act === 'prepStart') {
       const nm = nextMonthLabel(), n = monthDays().length;
-      if (!confirm(nm + ' 근무표 준비를 시작합니다. 지금 달 명단으로 다음 달 명단을 만듭니다.')) return;
       const staff = [];
       TYPES.forEach(t => S.rosters[t].staff.forEach(p => {
         if (p.codes.slice(0, n).some(x => x === '출' || x === '역')) return;
         staff.push({ type: t, group: p.group || groupsOf(t)[0], role: p.role || '', name: p.name });
       }));
       S.prep = { month: nextMk(), startedBy: S.user, startedAt: new Date().toISOString(), staff, steps: { staff: null, wish: null, prev: null }, published: null, done: null };
-      log('prep', nm + ' 근무표 준비 시작'); markDirty('prep'); render(); return;
+      log('prep', nm + ' 근무표 준비 시작'); markDirty('prep'); render(); prepPhotoDialog(); return;
     }
     if (!P) return;
+    if (act === 'prepPhotos') { prepPhotoDialog(); return; }
     if (act === 'prepStep') {
       const k = el.dataset.k, on = el.dataset.v === '1';
       P.steps[k] = on ? { by: S.user, at: new Date().toISOString() } : null;
