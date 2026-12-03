@@ -2031,11 +2031,34 @@
   }
 
   // 사진 자동 읽기 (서버 함수 read-photo → Claude). 서버에 설정이 없으면 null (메일로 대신 보냄)
+  // 읽기용으로 사진을 더 줄임 (Claude는 어차피 약 1600px로 줄여서 봄). 휴대폰 업로드·서버 메모리 부담을 줄임.
+  const READ_PX = 1600;
+  function shrinkB64(b64, px) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const s = Math.min(1, px / Math.max(img.naturalWidth, img.naturalHeight));
+        if (s >= 1) { resolve(b64); return; }
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
+        const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+        g.drawImage(img, 0, 0, cv.width, cv.height);
+        const d = cv.toDataURL('image/jpeg', 0.85);
+        resolve(d.slice(d.indexOf(',') + 1));
+      };
+      img.onerror = () => resolve(b64);
+      img.src = 'data:image/jpeg;base64,' + b64;
+    });
+  }
   async function readPhoto(kind, images) {
     const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
+    images = await Promise.all(images.map(b => shrinkB64(b, READ_PX)));
     const body = { kind, images, month: monthKey(), days: monthDays().length, names };
     if (store.local) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
     const { data, error } = await store.sb.functions.invoke('read-photo', { body });
+    if (error && /Failed to send/i.test(String(error.message))) {
+      throw new Error('서버에 닿지 못했습니다. 인터넷이 약하거나 사진이 너무 큽니다. 와이파이에서 다시 하거나, 사진을 1장씩 나눠 읽어 보세요.');
+    }
     if (error) {
       let j = null;
       if (error.context && error.context.json) { try { j = await error.context.json(); } catch (z) { /* 무시 */ } }
