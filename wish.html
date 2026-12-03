@@ -16,6 +16,8 @@
 (function () {
   var ua = navigator.userAgent || '', url = location.href;
   window.AFCH_INAPP = /KAKAOTALK|NAVER\(inapp|Line\/|Instagram|FBAN|FBAV|DaumApps|everytimeApp/i.test(ua) || /; wv\)/.test(ua);
+  // 한 번만 시도 (기본 브라우저로 못 넘어가면 그대로 카톡 안에서 씀 — 계속 튕기지 않게)
+  try { if (sessionStorage.getItem('afch:outTried')) return; sessionStorage.setItem('afch:outTried', '1'); } catch (e) { /* 무시 */ }
   if (/KAKAOTALK/i.test(ua)) { location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(url); return; }
   if (window.AFCH_INAPP && /Android/i.test(ua)) {
     location.href = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(url) + ';end';
@@ -222,11 +224,11 @@
   box.addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     if (b.dataset.x) { box.classList.add('hidden'); try { localStorage.setItem('afch-wish:noInstall', '1'); } catch (z) { /* 무시 */ } return; }
-    if (b.dataset.open) { location.href = /KAKAOTALK/i.test(ua) ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href) : 'intent://' + location.href.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end'; return; }
+    if (b.dataset.open) { location.href = /KAKAOTALK/i.test(ua) ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href) : 'intent://' + location.href.replace(/^https?:\/\//, '') + '#Intent;scheme=https;action=android.intent.action.VIEW;end'; return; }
     if (b.dataset.add && deferred) { deferred.prompt(); deferred.userChoice.then(function () { deferred = null; box.classList.add('hidden'); }); }
   });
   if (window.AFCH_INAPP) {
-    show('📲 <b>카카오톡 안에서는 홈 화면에 추가가 안 됩니다.</b><br><span class="note">' + (ios ? '오른쪽 아래 <b>⋯</b> → <b>Safari로 열기</b>' : '오른쪽 위 <b>⋮</b> → <b>다른 브라우저로 열기</b>') + ' 를 누른 뒤 추가하세요.</span> <button type="button" data-open="1" style="margin-top:4px">' + (ios ? 'Safari' : '크롬') + '으로 열기</button>');
+    show('📲 <b>카카오톡 안에서는 홈 화면에 추가가 안 됩니다.</b><br><span class="note">' + (ios ? '오른쪽 아래 <b>⋯</b> → <b>Safari로 열기</b>' : '오른쪽 아래(또는 위) <b>⋮</b> → <b>다른 브라우저로 열기</b>') + ' 를 누른 뒤 추가하세요.</span> <button type="button" data-open="1" style="margin-top:4px">' + (ios ? 'Safari로' : '인터넷 앱으로') + ' 열기</button>');
     return;
   }
   window.addEventListener('beforeinstallprompt', function (e) {
@@ -237,7 +239,7 @@
   setTimeout(function () {
     if (shown) return;
     if (ios) show('📲 <b>홈 화면에 추가</b>: 아래 <b>공유(□↑)</b> → <b>홈 화면에 추가</b>를 누르면 앱처럼 열 수 있습니다.');
-    else if (/Android/i.test(ua)) show('📲 <b>홈 화면에 추가</b>: 오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> (또는 <b>앱 설치</b>)를 누르면 앱처럼 열 수 있습니다.');
+    else if (/Android/i.test(ua)) /SamsungBrowser/i.test(ua) ? show('📲 <b>홈 화면에 추가</b>: 삼성 인터넷 아래 <b>≡</b> → <b>현재 페이지 추가</b> → <b>홈 화면</b>을 누르면 앱처럼 열 수 있습니다.') : show('📲 <b>홈 화면에 추가</b>: 오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> (또는 <b>앱 설치</b>)를 누르면 앱처럼 열 수 있습니다.');
   }, 2500);
 })();
 </script>
