@@ -332,7 +332,7 @@
       if (isLeave(c) && !withOff) return;
       const day = new Date(Y, M - 1, x.d), next = new Date(Y, M - 1, x.d + 1);
       const ymd = dt => dt.getFullYear() + p2(dt.getMonth() + 1) + p2(dt.getDate());
-      const tm = T[c], ok = timed && tm && /^\d\d:\d\d$/.test(tm[0] || '') && /^\d\d:\d\d$/.test(tm[1] || '');
+      const tm = (person.r && T[c + '@' + person.r]) || T[c], ok = timed && tm && /^\d\d:\d\d$/.test(tm[0] || '') && /^\d\d:\d\d$/.test(tm[1] || '');
       L.push('BEGIN:VEVENT', 'UID:afch-' + cur.month + '-' + cur.type + '-' + key + '-' + x.d + '@afch-duty', 'DTSTAMP:' + stamp);
       if (ok) {
         const end = tm[1] <= tm[0] ? next : day;

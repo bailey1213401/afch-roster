@@ -2747,7 +2747,9 @@
   }
 
   // ---------------------------------------------------------------- 설정
-  const SHIFT_TIME_CODES = ['D', 'C', '1', '1비', 'E', 'E비', 'eE', 'LE', 'N', 'TS', '교'];
+  // 'D@선임'처럼 @역할이 붙은 줄은 그 역할만 따로 (비우면 기본 줄 시간)
+  const SHIFT_TIME_CODES = ['D', 'D@선임', 'D@차선임', 'C', 'C@선임', 'C@차선임', '1', '1비', 'E', 'E비', 'eE', 'LE', 'N', 'TS', '교', '정A', '정A@선임', '정A@차선임', '정P', '정P@선임', '정P@차선임'];
+  const timeLabel = k => k.includes('@') ? '<span style="padding-left:14px">' + esc(k.split('@')[0]) + ' <span class="note">· ' + esc(k.split('@')[1]) + '만</span></span>' : '<b>' + esc(k) + '</b>' + (SHIFT_TIME_CODES.includes(k + '@선임') ? ' <span class="note">(그 외)</span>' : '');
   const NEED_ROWS = [['rnDay', 'RN 낮번'], ['rnEve', 'RN 초번'], ['rnEveMin', 'RN 초번 최소 허용'], ['rnNight', 'RN 밤번'], ['rnNightMin', 'RN 밤번 최소 허용'], ['anDay', 'AN 낮번 최소'], ['anEve', 'AN 초번'], ['anNight', 'AN 밤번']];
   function settingsView() {
     const c = S.config, days = monthDays();
@@ -2762,9 +2764,9 @@
       '</tbody></table></div>';
     const tm = c.times || {};
     h += '<div class="card"><h2>근무 시간 (신청 화면 [📆 내 근무 캘린더에 넣기]용)</h2>' +
-      '<p class="note">간호사가 내 근무를 휴대폰 캘린더에 넣을 때 쓰는 시각입니다. 비워 둔 근무는 하루 종일 일정으로 들어갑니다. 밤번처럼 다음 날 끝나면 끝 시각이 시작보다 이르게 적으면 됩니다. 고친 뒤 근무표 탭의 [📢 공지하기]를 다시 눌러야 신청 화면에 반영됩니다.</p>' +
+      '<p class="note">간호사가 내 근무를 휴대폰 캘린더에 넣을 때 쓰는 시각입니다. 비워 둔 근무는 하루 종일 일정으로 들어갑니다. 밤번처럼 다음 날 끝나면 끝 시각이 시작보다 이르게 적으면 됩니다. "· 선임만" 줄은 명단에서 선임·차선임인 사람에게만 쓰이고, 비워 두면 위의 기본 시간이 쓰입니다. 고친 뒤 근무표 탭의 [📢 공지하기]를 다시 눌러야 신청 화면에 반영됩니다.</p>' +
       '<table class="list" style="max-width:420px"><thead><tr><th>근무</th><th>시작</th><th>끝</th></tr></thead><tbody>' +
-      SHIFT_TIME_CODES.map(k => '<tr><td><b>' + esc(k) + '</b></td>' + [0, 1].map(i => '<td><input type="time" data-time="' + esc(k) + '" data-h="' + i + '" value="' + esc((tm[k] || [])[i] || '') + '"></td>').join('') + '</tr>').join('') +
+      SHIFT_TIME_CODES.map(k => '<tr><td>' + timeLabel(k) + '</td>' + [0, 1].map(i => '<td><input type="time" data-time="' + esc(k) + '" data-h="' + i + '" value="' + esc((tm[k] || [])[i] || '') + '"></td>').join('') + '</tr>').join('') +
       '</tbody></table></div>';
     h += '<div class="card"><h2>공휴일 (토·일은 자동)</h2><table class="list" style="max-width:520px"><thead><tr><th>날짜 (2026-12-25)</th><th>이름</th><th></th></tr></thead><tbody>' +
       (c.holidays || []).map((x, i) => '<tr><td><input data-hol="date" data-i="' + i + '" value="' + esc(x.date) + '"></td><td><input data-hol="name" data-i="' + i + '" value="' + esc(x.name) + '"></td><td><button class="danger" data-act="delHoliday" data-i="' + i + '">삭제</button></td></tr>').join('') +
