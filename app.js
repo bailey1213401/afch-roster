@@ -2051,8 +2051,37 @@
     });
   }
   async function readPhoto(kind, images) {
-    const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
     images = await Promise.all(images.map(b => shrinkB64(b, READ_PX)));
+    // 근무표 사진이 여러 장이면 1장씩 동시에 읽어 합침 (한 번에 읽으면 오래 걸려 서버 시간 제한에 걸림)
+    if (kind === 'roster' && images.length > 1) {
+      const rs = await Promise.allSettled(images.map(im => readPhotoOnce(kind, [im])));
+      const ok = rs.filter(r => r.status === 'fulfilled').map(r => r.value);
+      if (!ok.length) throw rs[0].reason;
+      if (ok.some(d => d === null)) return null;
+      if (ok.length < rs.length) toast(rs.length + '장 중 ' + (rs.length - ok.length) + '장은 읽지 못했습니다. 그 사진만 다시 읽어 주세요.');
+      return mergeRead(ok);
+    }
+    return readPhotoOnce(kind, images);
+  }
+  // 여러 장 결과 합치기: 같은 사람(RN/AN+이름)은 칸마다 읽힌 쪽(-·? 아닌 것)을 씀
+  function mergeRead(list) {
+    const rows = new Map(), extra = [];
+    list.forEach(d => String(d.text || '').split(/\r?\n/).forEach(line => {
+      const c = line.split('\t');
+      if (!/^(RN|AN)$/.test(c[0]) || !c[1]) { if (line.trim()) extra.push(line); return; }
+      const k = c[0] + '\t' + c[1].trim();
+      const old = rows.get(k);
+      if (!old) { rows.set(k, c); return; }
+      for (let i = 2; i < Math.max(old.length, c.length); i++) {
+        if ((old[i] == null || old[i] === '-' || old[i] === '?') && c[i] != null && c[i] !== '-' && c[i] !== '') old[i] = c[i];
+      }
+    }));
+    const us = list.map(d => d.usage).filter(Boolean);
+    const usage = us.length ? { krw: Math.round(us.reduce((a, u) => a + u.krw, 0) * 10) / 10, monthKrw: Math.max(...us.map(u => u.monthKrw)), capKrw: us[0].capKrw, calls: Math.max(...us.map(u => u.calls)), capCalls: us[0].capCalls } : null;
+    return { ok: true, text: [...rows.values()].map(c => c.join('\t')).concat(extra).join('\n'), usage };
+  }
+  async function readPhotoOnce(kind, images) {
+    const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
     const body = { kind, images, month: monthKey(), days: monthDays().length, names };
     if (store.local) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
     const { data, error } = await store.sb.functions.invoke('read-photo', { body });
