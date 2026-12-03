@@ -742,6 +742,7 @@
     else if (act === 'inboxMonth') { S.inboxMonth = el.dataset.m; render(); }
     else if (act === 'inboxReload') loadInbox();
     else if (act === 'wishReset') wishReset();
+    else if (act === 'wishText') wishTextRead();
     else if (act === 'wishUndo') wishUndo(el.dataset.key);
     else if (act === 'wishMiss') wishMiss(Number(el.dataset.i));
     else if (act === 'wishHit') wishHit(Number(el.dataset.i));
@@ -1831,6 +1832,62 @@
       toast('되돌리지 못했습니다: ' + err.message + (/row-level|42501|policy/i.test(String(err.message)) ? ' (wish_reset.sql을 먼저 돌려 주세요)' : ''));
     } finally { idle(); }
   }
+  // ---------- Friday가 3순위 자유 글 읽기: 사람마다 마지막에 낸 글 → 날짜별 원티드 미리 보기 → 고른 것만 표에 넣기 ----------
+  function wishTexts() {
+    const last = {};
+    (S.inbox || []).forEach(x => { const k = String(x.name).trim(); if (!last[k] || last[k].at < x.at) last[k] = x; });
+    const staff = staffAll();
+    return Object.values(last).map(x => {
+      const t = (x.items || []).filter(it => it.kind === '글' && it.note).map(it => it.note).join(' / ');
+      return t ? { name: findStaffName(staff, String(x.name).trim()) || String(x.name).trim(), text: t.replace(/[\r\n\t]+/g, ' ') } : null;
+    }).filter(Boolean);
+  }
+  async function wishTextRead() {
+    const list = wishTexts();
+    if (!list.length) { toast('3순위 글을 쓴 사람이 없습니다.'); return; }
+    busy('Friday가 3순위 글을 읽고 있습니다…', list.length + '명 · 보통 10~20초');
+    let data;
+    try {
+      const body = { kind: 'wishtext', month: monthKey(), days: monthDays().length, text: list.map(x => x.name + '\t' + x.text).join('\n') };
+      if (store.local) { if (!window.TEST_WISHTEXT) throw new Error('시험 모드에서는 쓸 수 없습니다'); data = window.TEST_WISHTEXT(body); }
+      else {
+        const r = await store.sb.functions.invoke('read-photo', { body });
+        if (r.error) { let j = null; if (r.error.context && r.error.context.json) { try { j = await r.error.context.json(); } catch (z) { /* 무시 */ } } throw new Error((j && (j.message || j.error)) || r.error.message); }
+        data = r.data; if (!data || !data.ok) throw new Error((data && (data.message || data.error)) || '알 수 없는 오류');
+      }
+    } catch (e) { toast('읽지 못했습니다: ' + e.message); return; } finally { idle(); }
+    log('wishes', 'Friday 3순위 글 읽기 ' + list.length + '명' + (data.usage ? ' (약 ' + data.usage.krw + '원)' : ''));
+    const plan = data.plan || {}, n = monthDays().length, staff = staffAll();
+    const items = (plan.items || []).filter(it => it && it.name && Number(it.day) >= 1 && Number(it.day) <= n && it.code)
+      .map(it => ({ name: findStaffName(staff, String(it.name).trim()) || String(it.name).trim(), day: Number(it.day), kind: it.kind === '금지' ? '금지' : '희망', code: String(it.code), note: String(it.note || '') }));
+    const dup = it => S.wishes.some(w => w.name === it.name && Number(w.day) === it.day && w.kind === it.kind && String(w.code) === it.code);
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(640px,95vw);max-height:92vh;display:flex;flex-direction:column">' +
+      '<h2 style="margin:0 0 6px;font-size:16px">3순위 글: Friday가 정리한 결과</h2>' +
+      '<div style="margin:0 0 6px;padding:8px 10px;border-radius:8px;background:linear-gradient(90deg,#161a33,#3a2048);color:#fff;font-size:13px"><b style="color:#ff8fb1;font:500 15px Georgia,serif">Friday</b> · ' + esc(plan.reply || (items.length + '건으로 정리했습니다.')) + '</div>' +
+      '<p class="note" style="margin:0 0 8px">원문과 비교한 뒤 넣을 줄만 체크하세요. 순위는 기본 3순위이고, 지시에 의한 교육·훈련처럼 꼭 지켜야 하면 1순위로 바꾸세요. 이미 표에 같은 줄이 있으면 체크가 꺼져 있습니다.</p>' +
+      '<div style="overflow:auto;flex:1 1 auto;min-height:0">' +
+      (items.length ? '<table class="list"><thead><tr><th style="width:30px"></th><th>이름</th><th>날짜</th><th>희망/불희망</th><th>코드</th><th>순위</th><th>메모</th></tr></thead><tbody>' +
+        items.map((it, i) => '<tr><td><input type="checkbox" data-i="' + i + '"' + (dup(it) ? '' : ' checked') + '></td><td>' + esc(it.name) + '</td><td>' + it.day + '일</td><td>' + (it.kind === '금지' ? '<b class="lv-위반">불희망</b>' : '희망') + '</td><td><b>' + esc(it.code === '휴' ? '휴무' : it.code) + '</b></td>' +
+          '<td><select data-r="' + i + '">' + [1, 2, 3].map(r => '<option value="' + r + '"' + (r === 3 ? ' selected' : '') + '>' + r + '순위</option>').join('') + '</select></td><td class="note">' + esc(it.note) + (dup(it) ? ' (이미 있음)' : '') + '</td></tr>').join('') + '</tbody></table>' : '<p class="note">날짜로 옮길 수 있는 글이 없었습니다.</p>') +
+      ((plan.unclear || []).length ? '<div style="margin-top:10px"><b>직접 확인할 글</b> <span class="note">(날짜가 없거나 애매해서 넣지 않음)</span>' + plan.unclear.map(u => '<div>· <b>' + esc(u.name) + '</b> ' + esc(u.text) + '</div>').join('') + '</div>' : '') +
+      '<details style="margin-top:10px"><summary class="note" style="cursor:pointer">원문 보기 (' + list.length + '명)</summary>' + list.map(x => '<div>· <b>' + esc(x.name) + '</b> ' + esc(x.text) + '</div>').join('') + '</details>' +
+      '</div><div class="bar" style="margin:10px 0 0;justify-content:flex-end"><button data-b="no">닫기</button>' + (items.length ? '<button class="primary" data-b="ok">체크한 것 원티드 표에 넣기</button>' : '') + '</div></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      if (b.dataset.b === 'ok') {
+        let k = 0;
+        el.querySelectorAll('input[data-i]:checked').forEach(c => {
+          const it = items[+c.dataset.i], r = +el.querySelector('select[data-r="' + c.dataset.i + '"]').value || 3;
+          S.wishes.push({ name: it.name, day: it.day, kind: it.kind, code: it.code, rank: r, note: '3순위 글' + (it.note ? ': ' + it.note : '') }); k++;
+        });
+        if (k) { log('wishes', 'Friday 3순위 글에서 원티드 ' + k + '건 넣음'); markDirty('wishes'); render(); toast('원티드 ' + k + '건을 표에 넣었습니다.'); }
+      }
+      el.remove();
+    });
+  }
   async function loadInbox() {
     const box = $('#inbox'); if (!box) return;
     const mk = S.inboxMonth;
@@ -1848,6 +1905,7 @@
     const names = {}; list.forEach(x => { names[x.name] = (names[x.name] || 0) + 1; });
     let h = '<div class="bar" style="margin-top:6px"><b>받은 원티드 ' + list.length + '건</b><span class="note">(아직 안 넣은 것 ' + left + '건)</span><span class="sp"></span>' +
       '<button data-act="inboxReload">새로 받은 것 보기</button>' +
+      (isCur && isAdmin() && wishTexts().length ? '<button data-act="wishText" title="사람들이 3순위 칸에 쓴 글을 Friday가 날짜별 원티드로 정리합니다 (크레딧 조금 씀)">🤖 Friday가 3순위 글 읽기 (' + wishTexts().length + '명)</button>' : '') +
       (isCur && left ? '<button class="primary" data-act="inboxAll">안 넣은 것 모두 아래 표에 넣기</button>' : '') + '</div>';
     if (!isCur && list.length) h += '<p class="note">' + mkLabel(mk) + ' 원티드는 설정 → [다음 달 근무표 시작]을 한 뒤 아래 표에 넣을 수 있습니다.</p>';
     if (!list.length) h += '<p class="note">아직 받은 원티드가 없습니다.</p>';
