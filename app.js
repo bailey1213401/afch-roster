@@ -2293,6 +2293,13 @@
     const can = canPrep(), dis = can ? '' : ' disabled';
     let h = '';
     if (!S.roles && !store.local) h += '<div class="card"><p class="err">관리자·준비 담당자 명단이 아직 없습니다. Supabase SQL Editor에서 <b>prep.sql</b>을 (관리자 이메일을 넣어) 한 번 돌려 주세요.</p></div>';
+    // ④를 누른 직후: 달이 넘어가 [다음 달]이 바뀌어도 되돌리기는 계속 보여 줌
+    const J = S.prep && S.prep.done && S.prep.done.from && S.prep.month === monthKey() ? S.prep : null;
+    if (!P && J && can) {
+      h += '<div class="card" style="border-color:#f5b6cd"><h2>④ ' + esc(mkLabel(J.month)) + ' 근무표 시작함 <span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">' + esc(askWhen(J.done.at)) + ' · ' + esc(J.done.by) + '</span></h2>' +
+        '<div class="bar"><button data-act="prepUndoMonth">↩ ' + esc(mkLabel(J.done.from)) + ' 근무표로 되돌리기</button>' +
+        '<span class="note">잘못 눌렀으면 보관해 둔 ' + esc(mkLabel(J.done.from)) + ' 표·원티드로 돌아갑니다. 지금 ' + esc(mkLabel(J.month)) + ' 표는 [버전 기록]에 남겨 둡니다.</span></div></div>';
+    }
     if (!P) {
       h += '<div class="card"><h2>' + nm + ' 근무표 준비</h2>' +
         '<p class="note">시작하면 아래 순서로 안내합니다. ①~③은 순서 없이 해도 되고, ④는 ①·③이 끝나야 누를 수 있습니다.<br>' +
