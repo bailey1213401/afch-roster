@@ -466,6 +466,7 @@
       '<button data-act="check" data-type="' + type + '">규칙 검사</button>' +
       '<button data-act="clearAuto" data-type="' + type + '">자동 편성 지우기</button>' +
       '<button class="primary" data-act="generate" data-type="' + type + '">' + type + ' 자동 편성</button>' +
+      '<button class="primary" data-act="chat" data-type="' + type + '" title="예: 15일 N이 한 명 부족해 / 김지현 20일 휴로 / 이재영 일직 한 번만">💬 말로 고치기</button>' +
       '<button data-act="staff" data-type="' + type + '">인원 편집</button>' +
       '<button data-act="paste" data-type="' + type + '" title="엑셀에서 복사한 표나, 사진을 Claude가 읽어 준 글자를 붙여 넣어 한 번에 입력">붙여넣기로 입력</button>' +
       '<button data-act="photo" data-type="' + type + '" title="고친 근무표 사진을 찍어 올리면 관리자 메일로 바로 갑니다">사진으로 입력</button>' +
@@ -624,6 +625,7 @@
     else if (act === 'fbJson') fbJson();
     else if (act === 'staff') staffEditor(type);
     else if (act === 'paste') pasteDialog(type);
+    else if (act === 'chat') chatDialog(type);
     else if (act === 'photo') photoDialog(type, el.dataset.what);
     else if (/^(prep|role)/.test(act)) prepAction(act, el);
     else if (act === 'xlsx') exportXlsx();
@@ -1078,6 +1080,144 @@
     els[0].scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
     els.forEach(e => { e.style.transition = 'box-shadow .3s'; e.style.boxShadow = 'inset 0 0 0 3px #e0457b'; });
     setTimeout(() => els.forEach(e => { if (document.body.contains(e)) e.style.boxShadow = ''; }), 4000);
+  }
+
+  // ---------------------------------------------------------------- 말로 고치기 (Claude가 요청을 "바꿀 칸·규칙"으로 바꿔 줌. 넣는 건 사람이 누름)
+  function chatContext(type) {
+    const ro = S.rosters[type], days = monthDays(), W = '일월화수목금토';
+    const head = '날짜\t' + days.map(x => x.day + W[x.weekday] + (x.holiday ? '휴' : '')).join('\t');
+    const rows = ro.staff.map(p => p.name + '(' + (p.group || '') + ')\t' + days.map((_, d) => p.codes[d] || '·').join('\t'));
+    const need = S.config.need || {}, pre = type === 'RN' ? 'rn' : 'an';
+    const cnt = (codes, d) => ro.staff.filter(p => codes.indexOf(p.codes[d]) >= 0).length;
+    const line = (label, codes, key) => label + '\t' + days.map((x, d) => cnt(codes, d) + '/' + ((need[pre + key] || [])[x.holiday ? 1 : 0] || '-')).join('\t');
+    const rules = [];
+    (S.config.duty || []).filter(r => r.type === type && r.name).forEach(r => rules.push('일직 횟수: ' + r.name + ' 원칙 ' + r.base + ' 최대 ' + r.max + (r.memo ? ' (' + r.memo + ')' : '')));
+    (S.config.exceptions || []).filter(r => r.type === type && r.name).forEach(r => rules.push('예외 근무: ' + r.name + ' ' + (r.from || '') + '~' + (r.to || '') + ' ' + (r.when || '매일') + ' 가능 ' + r.allowed + (r.memo ? ' (' + r.memo + ')' : '')));
+    (S.config.pairs || []).filter(r => r.type === type && r.a && r.b).forEach(r => rules.push('같이 근무 금지: ' + r.a + ' · ' + r.b));
+    return {
+      table: [head].concat(rows, [line('낮번 인원/필요', DAY_CODES, 'Day'), line('초번 인원/필요', EVE_CODES, 'Eve'), line('밤번 인원/필요', ['N'], 'Night')]).join('\n'),
+      rules: rules.join('\n'),
+    };
+  }
+  /** Claude가 준 계획을 검사해 실제로 넣을 수 있는 것만 남김 */
+  function checkPlan(type, plan) {
+    const ro = S.rosters[type], n = monthDays().length, out = { cells: [], duty: [], exceptions: [], pairs: [], bad: [] };
+    const who = name => { const nm = findStaffName(ro.staff, String(name || '').trim()); return nm ? ro.staff.findIndex(p => p.name === nm) : -1; };
+    (plan.cells || []).forEach(c => {
+      const k = who(c.name), d = Number(c.day) - 1, code = String(c.code || '');
+      if (k < 0) return out.bad.push(c.name + ': 이름을 못 찾음');
+      if (!(d >= 0 && d < n)) return out.bad.push(c.name + ' ' + c.day + '일: 날짜가 이상함');
+      if (code && CODE_LIST.indexOf(code) < 0) return out.bad.push(c.name + ' ' + c.day + '일: 모르는 코드 ' + code);
+      if ((ro.staff[k].codes[d] || '') !== code) out.cells.push({ k, d, from: ro.staff[k].codes[d] || '', to: code });
+    });
+    (plan.duty || []).forEach(r => { if (who(r.name) >= 0) out.duty.push({ type, name: ro.staff[who(r.name)].name, base: Math.max(0, r.base | 0), max: Math.max(r.base | 0, r.max | 0), memo: r.memo || '말로 고치기' }); else out.bad.push(r.name + ': 이름을 못 찾음'); });
+    (plan.exceptions || []).forEach(r => { if (who(r.name) >= 0 && r.allowed) out.exceptions.push({ type, name: ro.staff[who(r.name)].name, from: r.from || '', to: r.to || '', when: r.when || '', allowed: r.allowed, memo: r.memo || '말로 고치기' }); else out.bad.push(r.name + ': 예외를 넣을 수 없음'); });
+    (plan.pairs || []).forEach(r => { if (who(r.a) >= 0 && who(r.b) >= 0) out.pairs.push({ type, a: ro.staff[who(r.a)].name, b: ro.staff[who(r.b)].name, memo: r.memo || '말로 고치기' }); else out.bad.push(r.a + '·' + r.b + ': 이름을 못 찾음'); });
+    return out;
+  }
+  function planHtml(type, v) {
+    const ro = S.rosters[type], days = monthDays();
+    let h = '';
+    if (v.cells.length) {
+      const ks = [...new Set(v.cells.map(c => c.k))], to = {};
+      v.cells.forEach(c => { to[c.k + ':' + c.d] = c.to; });
+      const td = 'border:1px solid var(--line);padding:2px 0;text-align:center;min-width:26px;font-size:12px;';
+      const sticky = 'position:sticky;left:0;background:var(--bg,#fff);z-index:1;';
+      h += '<div style="overflow:auto;max-width:100%;margin:6px 0"><table style="border-collapse:collapse;white-space:nowrap"><thead><tr><th style="' + td + sticky + 'min-width:60px">이름</th>' +
+        days.map((x, d) => '<th style="' + td + (x.holiday ? 'color:#c62828;' : '') + '">' + (d + 1) + '</th>').join('') + '</tr></thead><tbody>' +
+        ks.map(k => '<tr><td style="' + td + sticky + 'text-align:left;padding:2px 4px">' + esc(bareName(ro.staff[k].name)) + '</td>' + days.map((_, d) => {
+          const t = to[k + ':' + d];
+          if (t !== undefined) return '<td style="' + td + cellStyle(t, '') + 'font-weight:700;outline:2px solid #e0457b;outline-offset:-2px">' + esc(t || '빈') + '</td>';
+          const c = ro.staff[k].codes[d] || ''; return '<td style="' + td + cellStyle(c, '') + 'opacity:.45">' + esc(c) + '</td>';
+        }).join('') + '</tr>').join('') + '</tbody></table></div>' +
+        '<div class="note">' + v.cells.map(c => esc(bareName(ro.staff[c.k].name)) + ' ' + (c.d + 1) + '일 ' + esc(c.from || '빈칸') + '→<b>' + esc(c.to || '빈칸') + '</b>').join(' · ') + '</div>';
+    }
+    const li = [];
+    v.duty.forEach(r => li.push('일직 횟수: ' + esc(r.name) + ' 원칙 ' + r.base + '번, 최대 ' + r.max + '번'));
+    v.exceptions.forEach(r => li.push('예외 근무: ' + esc(r.name) + ' ' + esc((r.from || '처음') + '~' + (r.to || '끝')) + ' ' + esc(r.when || '매일') + ' → ' + esc(r.allowed) + '만'));
+    v.pairs.forEach(r => li.push('같이 근무 금지: ' + esc(r.a) + ' · ' + esc(r.b)));
+    if (li.length) h += '<div style="margin-top:6px"><b>규칙·예외에 추가</b><ul style="margin:4px 0">' + li.map(x => '<li>' + x + '</li>').join('') + '</ul></div>';
+    if (v.bad.length) h += '<div class="err">넣을 수 없는 것: ' + v.bad.map(esc).join(', ') + '</div>';
+    return h;
+  }
+  function chatDialog(type) {
+    closePicker();
+    S.chat = S.chat || {}; const log1 = S.chat[type] = S.chat[type] || [];
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(720px,96vw);max-height:94vh;display:flex;flex-direction:column">' +
+      '<h2 style="margin:0 0 4px;font-size:16px">💬 ' + type + ' ' + S.config.month + '월 근무표 말로 고치기</h2>' +
+      '<p class="note" style="margin:0 0 6px">예: "15일 N이 한 명 부족해", "20일 낮번이 너무 많아", "김지현 20일 휴로 바꿔", "이재영 일직은 한 번만", "정경산·이금희 같은 날 근무 안 되게". ' +
+      'Claude가 바꿀 칸을 제안하면 <b>분홍 테두리</b>로 보여 주고, [이대로 넣기]를 눌러야 들어갑니다. 편성 방식 자체를 바꾸는 요청은 관리자에게 피드백으로 보냅니다.</p>' +
+      '<div id="chatLog" style="overflow:auto;flex:1 1 auto;min-height:120px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fffafc"></div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px"><textarea id="chatIn" rows="2" maxlength="500" placeholder="고치고 싶은 내용을 적어 주세요" style="flex:1;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit"></textarea>' +
+      '<button class="primary" id="chatSend">보내기</button></div>' +
+      '<div class="bar" style="margin:8px 0 0;justify-content:flex-end"><button id="chatClose">닫기</button></div></div>';
+    document.body.appendChild(el);
+    const bubble = (who, html) => '<div style="margin:6px 0;display:flex;justify-content:' + (who === 'me' ? 'flex-end' : 'flex-start') + '"><div style="max-width:100%;padding:6px 10px;border-radius:10px;' +
+      (who === 'me' ? 'background:#e0457b;color:#fff' : 'background:#fff;border:1px solid var(--line)') + '">' + html + '</div></div>';
+    const draw = () => {
+      $('#chatLog').innerHTML = log1.length ? log1.map((m, i) => m.who === 'me' ? bubble('me', esc(m.text)) : bubble('ai',
+        esc(m.text).replace(/\n/g, '<br>') + (m.v ? planHtml(type, m.v) : '') +
+        (m.v && !m.used && (m.v.cells.length || m.v.duty.length || m.v.exceptions.length || m.v.pairs.length) ? '<div class="bar" style="margin-top:6px"><button class="primary" data-apply="' + i + '">이대로 넣기</button></div>' : '') +
+        (m.feedback && !m.fbSent ? '<div style="margin-top:6px;padding:6px;background:#fff3a0;border-radius:6px">지금 기능으로는 바로 못 바꾸는 요청입니다: ' + esc(m.feedback) + '<br><button data-fb="' + i + '">관리자에게 피드백으로 보내기</button></div>' : '') +
+        (m.used ? '<div class="note" style="color:#2e7d32">✓ 넣었습니다</div>' : '') + (m.fbSent ? '<div class="note" style="color:#2e7d32">✓ 피드백으로 보냈습니다</div>' : ''))).join('')
+        : '<p class="note" style="margin:0">무엇을 고칠까요?</p>';
+      $('#chatLog').scrollTop = 1e9;
+    };
+    draw();
+    $('#chatClose').onclick = () => el.remove();
+    $('#chatIn').focus();
+    $('#chatIn').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#chatSend').click(); } });
+    $('#chatSend').onclick = async () => {
+      const text = $('#chatIn').value.trim(); if (!text) return;
+      const last = log1.filter(m => m.who === 'ai').pop(), lastMe = log1.filter(m => m.who === 'me').pop();
+      log1.push({ who: 'me', text }); $('#chatIn').value = ''; draw();
+      $('#chatSend').disabled = true; busy('Claude가 생각하는 중…', '보통 10~20초');
+      try {
+        const ctx = chatContext(type);
+        const body = { kind: 'edit', type, text, month: monthKey(), days: monthDays().length, table: ctx.table, rules: ctx.rules,
+          prev: last && lastMe ? ('요청: ' + lastMe.text + '\n답: ' + last.text).slice(0, 1500) : '' };
+        let data;
+        if (store.local) { if (!window.TEST_EDIT) throw new Error('시험 모드에서는 말로 고치기를 쓸 수 없습니다'); data = window.TEST_EDIT(body); }
+        else {
+          const r = await store.sb.functions.invoke('read-photo', { body });
+          if (r.error) { let j = null; if (r.error.context && r.error.context.json) { try { j = await r.error.context.json(); } catch (z) { /* 무시 */ } } throw new Error((j && (j.message || j.error)) || r.error.message); }
+          data = r.data; if (!data || !data.ok) throw new Error((data && (data.message || data.error)) || '알 수 없는 오류');
+        }
+        const plan = data.plan || {};
+        log1.push({ who: 'ai', text: plan.reply || '', v: checkPlan(type, plan), feedback: plan.feedback || '', ask: text });
+        log(type, '말로 고치기 요청: ' + text + (data.usage ? ' (약 ' + data.usage.krw + '원)' : ''));
+      } catch (e) {
+        log1.push({ who: 'ai', text: '처리하지 못했습니다: ' + e.message });
+      } finally { idle(); $('#chatSend').disabled = false; draw(); }
+    };
+    el.addEventListener('click', async e => {
+      const a = e.target.closest('[data-apply]'), f = e.target.closest('[data-fb]');
+      if (a) {
+        const m = log1[Number(a.dataset.apply)]; if (!m || m.used) return;
+        a.disabled = true;
+        busy('버전 저장 중…'); try { await snapshot(type + ' 말로 고치기 직전'); } finally { idle(); }
+        const ro = S.rosters[type], v = m.v;
+        v.cells.forEach(c => { ro.staff[c.k].codes[c.d] = c.to; ro.staff[c.k].meta[c.d] = ''; });
+        if (v.cells.length) { log(type, '말로 고치기: ' + v.cells.map(c => ro.staff[c.k].name + ' ' + (c.d + 1) + '일 ' + (c.from || '빈칸') + '→' + (c.to || '빈칸')).join(', ')); markDirty(type); }
+        v.duty.forEach(r => { S.config.duty = S.config.duty || []; const i = S.config.duty.findIndex(x => x.type === type && x.name === r.name); if (i >= 0) S.config.duty[i] = r; else S.config.duty.push(r); });
+        v.exceptions.forEach(r => { (S.config.exceptions = S.config.exceptions || []).push(r); });
+        v.pairs.forEach(r => { (S.config.pairs = S.config.pairs || []).push(r); });
+        if (v.duty.length || v.exceptions.length || v.pairs.length) { log('config', '말로 고치기로 규칙·예외 추가 (' + (v.duty.length + v.exceptions.length + v.pairs.length) + '건)'); markDirty('config'); }
+        if (S.check[type]) S.check[type] = checkRoster(buildInput(type));
+        m.used = true; draw();
+        S.tab = type; render(); document.body.appendChild(el);   // 다시 그린 근무표 위에 대화창 유지
+        flashCells(v.cells.map(c => [c.k, c.d]));
+        toast('넣었습니다. 분홍 테두리 칸이 바뀐 칸입니다.');
+      } else if (f) {
+        const m = log1[Number(f.dataset.fb)]; if (!m || m.fbSent) return;
+        f.disabled = true;
+        if (await sendFeedback(type, [], '[말로 고치기 요청] ' + m.feedback + '\n(원문: ' + m.ask + ')', null)) { m.fbSent = true; toast('관리자에게 보냈습니다.'); }
+        else f.disabled = false;
+        document.body.appendChild(el); draw();
+      }
+    });
   }
 
   // 사진으로 입력: 사진을 줄여서 관리자 메일로 보냄 (받는 주소는 Supabase 비밀 값 PHOTO_TO)
