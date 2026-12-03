@@ -386,7 +386,8 @@
       sec('Friday (AI 비서)',
         '<ul><li><b>💬 Friday에게 말하기</b> (RN/AN 근무표 탭): "15일 N이 한 명 부족해", "김지현 20일 휴로", "이재영 일직 한 번만"처럼 말하면 바꿀 칸을 분홍 테두리로 보여 줍니다. [이대로 넣기]를 눌러야 들어갑니다. 편성 방식 자체를 바꾸는 요청은 관리자에게 피드백으로 보냅니다.</li>' +
         '<li><b>❓ Friday에게 묻기</b> (화면 맨 위, 어느 탭에서나): 사용법을 물으면 답하고 [그 메뉴로 가기]로 데려다줍니다.</li>' +
-        '<li><b>사진 읽기</b>: 근무표·명단 사진을 Friday가 글자로 읽어 미리 보기를 보여 줍니다.</li>' +
+        '<li><b>📷 사진으로 입력</b> (RN/AN 근무표 탭): 손으로 고친 근무표 사진을 올리고 [사진 읽기]를 누르면 Friday가 읽어 바뀌는 칸을 분홍 테두리로 보여 줍니다. [넣기]를 눌러야 들어갑니다 (넣기 전 버전 자동 저장).</li>' +
+        '<li><b>사진 읽기</b> (다음 달 준비): 명단·최종본 사진을 Friday가 읽어 미리 보기를 보여 줍니다.</li>' +
         '<li>Friday 대화는 근무표 편성 로직 발전을 위해 관리자(윤성님)에게 전달됩니다. 한 달 사용 한도가 있어 넘으면 다음 달까지 멈춥니다.</li></ul>') +
       sec('자동 편성이 지키는 것',
         '<p class="note" style="margin-top:0">자세한 순서와 점수는 <b>편성 로직</b> 탭에 있습니다. 요약하면:</p>' +
@@ -530,7 +531,7 @@
       '<button class="primary" data-act="chat" data-type="' + type + '" title="예: 15일 N이 한 명 부족해 / 김지현 20일 휴로 / 이재영 일직 한 번만">💬 Friday에게 말하기</button>' +
       '<button data-act="staff" data-type="' + type + '">인원 편집</button>' +
       '<button data-act="paste" data-type="' + type + '" title="엑셀에서 복사한 표나, 사진을 Claude가 읽어 준 글자를 붙여 넣어 한 번에 입력">붙여넣기로 입력</button>' +
-      '<button data-act="photo" data-type="' + type + '" title="고친 근무표 사진을 찍어 올리면 관리자 메일로 바로 갑니다">사진으로 입력</button>' +
+      '<button data-act="photo" data-type="' + type + '" title="고친 근무표 사진을 올리면 Friday가 읽어 바뀌는 칸을 보여 줍니다">📷 사진으로 입력</button>' +
       '<button data-act="xlsx">xlsx 내려받기</button>' +
       '<span class="sp"></span>' +
       (found ? '<span><span class="lv-위반">위반 ' + hardN + '</span> · <span class="lv-주의">주의 ' + warnN + '</span></span>' : '<span class="note">규칙 검사를 누르면 문제 칸에 빨간 테두리가 생깁니다</span>') +
@@ -1367,7 +1368,7 @@
     chat: { tab: 'RN', sel: '[data-act="chat"]', label: '근무표 > [💬 Friday에게 말하기] (말로 칸·규칙 고치기)' },
     staff: { tab: 'RN', sel: '[data-act="staff"]', label: '근무표 > [인원 편집] (전입·전출·그룹·선임)' },
     paste: { tab: 'RN', sel: '[data-act="paste"]', label: '근무표 > [붙여넣기로 입력] (엑셀 표 한 번에 넣기)' },
-    photo: { tab: 'RN', sel: '[data-act="photo"]', label: '근무표 > [사진으로 입력] (고친 근무표 사진을 관리자 메일로)' },
+    photo: { tab: 'RN', sel: '[data-act="photo"]', label: '근무표 > [📷 사진으로 입력] (고친 근무표 사진을 Friday가 읽어 바뀌는 칸 미리 보기 → 넣기, 또는 관리자 메일로)' },
     xlsx: { tab: 'RN', sel: '[data-act="xlsx"]', label: '근무표 > [xlsx 내려받기] (파일 받기, 메일 보내기 — 받는 주소 바꿀 수 있음)' },
     checkTab: { tab: 'check', sel: '#tabs [data-tab="check"]', label: '검사결과 탭 (RN·AN 문제 한눈에)' },
     wish: { tab: 'wish', sel: '#view .card', label: '원티드 탭 > 원티드 받기 (링크 복사·단톡방 문구·받은 원티드 [표에 넣기])' },
@@ -1515,31 +1516,57 @@
     el.className = 'overlay'; el.style.zIndex = 65;
     el.innerHTML = '<div class="box" style="text-align:left;width:min(480px,94vw)">' +
       '<h2 style="margin:0 0 6px;font-size:16px">' + what1 + ' 사진으로 입력</h2>' +
-      '<p class="note" style="margin:0 0 10px">' + (isStaff ? '다음 달 명단(이름·grade·전입·전출·파견)을 찍어' : '고친 근무표를 찍어') + ' 올리면 <b>관리자 메일</b>로 바로 갑니다. 표 전체가 반듯하게, 글자가 또렷하게 나오게 찍어 주세요. (최대 ' + PHOTO_MAX + '장)</p>' +
+      '<p class="note" style="margin:0 0 10px">' + (isStaff ? '다음 달 명단(이름·grade·전입·전출·파견)을 찍어 올리면 <b>관리자 메일</b>로 바로 갑니다.'
+        : '고친 근무표를 찍어 올리고 <b>[사진 읽기]</b>를 누르면 Friday가 칸을 읽어 <b>바뀌는 칸을 분홍 테두리</b>로 보여 줍니다. 확인한 뒤 넣으세요. RN·AN이 같이 찍혀 있으면 차례로 보여 줍니다. (한 번 약 50~100원)') +
+      ' 표 전체가 반듯하게, 글자가 또렷하게 나오게 찍어 주세요. (최대 ' + PHOTO_MAX + '장)</p>' +
       '<input id="photoFile" type="file" accept="image/*" multiple style="width:100%">' +
       '<div id="photoThumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"></div>' +
       '<label style="display:block;margin-bottom:4px"><b>하고 싶은 말</b> <span class="note">(선택)</span></label>' +
       '<input id="photoMemo" type="text" maxlength="300" placeholder="예: 15일 이후만 고쳤습니다" style="width:100%">' +
       '<div class="err" id="photoErr"></div>' +
       '<div class="bar" style="margin:14px 0 0;justify-content:flex-end">' +
-      '<button data-b="close">닫기</button><button class="primary" data-b="send" disabled>메일로 보내기</button></div></div>';
+      '<button data-b="close">닫기</button>' +
+      (isStaff ? '<button class="primary" data-b="send" disabled>메일로 보내기</button>'
+        : '<button data-b="send" disabled>메일로 보내기</button><button class="primary" data-b="read" disabled>사진 읽기</button>') + '</div></div>';
     document.body.appendChild(el);
     let photos = [];
+    const setBtns = on => el.querySelectorAll('[data-b=send],[data-b=read]').forEach(x => { x.disabled = !on; });
     $('#photoFile').onchange = async e => {
       const files = Array.from(e.target.files || []).filter(f => /^image\//.test(f.type));
       $('#photoErr').textContent = ''; photos = []; $('#photoThumbs').innerHTML = '';
-      el.querySelector('[data-b=send]').disabled = true;
+      setBtns(false);
       if (!files.length) return;
       if (files.length > PHOTO_MAX) { $('#photoErr').textContent = '사진은 한 번에 ' + PHOTO_MAX + '장까지입니다.'; return; }
       busy('사진 줄이는 중…');
       try { photos = await Promise.all(files.map(shrinkPhoto)); } catch (err) { $('#photoErr').textContent = err.message; photos = []; } finally { idle(); }
       $('#photoThumbs').innerHTML = photos.map(p => '<img src="' + p.data + '" alt="" style="height:90px;border:1px solid var(--line);border-radius:6px">').join('');
-      el.querySelector('[data-b=send]').disabled = !photos.length;
+      setBtns(photos.length > 0);
     };
     el.addEventListener('click', async e => {
       const b = e.target.closest('button[data-b]'); if (!b) return;
       if (b.dataset.b === 'close') { el.remove(); return; }
       if (!photos.length) return;
+      if (b.dataset.b === 'read') {
+        // Friday가 사진을 읽어 붙여넣기 미리 보기로 (넣는 건 사람이 누름)
+        el.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
+        busy('Friday가 사진을 분석하고 있습니다…', what1 + ' ' + photos.length + '장 · 표 구조·이름·근무 코드 인식 중 (30초~1분)');
+        try {
+          const r = await readPhoto('roster', photos.map(p => p.b64));
+          if (!r) { $('#photoErr').textContent = '사진 자동 읽기가 아직 설정되지 않았습니다. [메일로 보내기]를 눌러 주세요.'; el.querySelectorAll('button,input').forEach(z => { z.disabled = false; }); return; }
+          const lines = String(r.text || '').split(/\r?\n/).filter(l => /^\s*(RN|AN)\t/.test(l));
+          if (!lines.length) throw new Error('사진에서 근무표 줄을 읽지 못했습니다. 표가 잘 보이게 다시 찍어 주세요.');
+          log(type, what1 + ' 사진 읽기 (' + photos.length + '장' + (r.usage ? ' · 약 ' + r.usage.krw + '원' : '') + ')');
+          el.remove();
+          if (r.usage) toast('사진 읽기 약 ' + Math.round(r.usage.krw) + '원 (이번 달 ' + r.usage.monthKrw + '원 / 한도 ' + r.usage.capKrw + '원)');
+          // 지금 보던 근무표(type) 먼저, 같이 찍힌 다른 쪽은 그다음
+          const mine = lines.filter(l => l.trim().indexOf(type + '\t') === 0), rest = lines.filter(l => l.trim().indexOf(type + '\t') !== 0);
+          showReadResults({ prev: mine.concat(rest).join('\n') });
+        } catch (err) {
+          $('#photoErr').innerHTML = '읽지 못했습니다.<br><span class="note">' + esc(String((err && err.message) || err)) + '</span>';
+          el.querySelectorAll('button,input').forEach(z => { z.disabled = false; });
+        } finally { idle(); }
+        return;
+      }
       const kb = Math.round(photos.reduce((a, p) => a + p.b64.length * 0.75, 0) / 1024);
       if (store.local) { $('#photoErr').textContent = '시험 모드(이 PC에만 저장)라 보내지 않았습니다. (사진 ' + photos.length + '장, 약 ' + kb + 'KB 준비됨)'; return; }
       const memo = $('#photoMemo').value.trim();
@@ -2027,7 +2054,7 @@
     if (got.prev) {
       const by = {}; TYPES.forEach(t => { by[t] = []; });
       String(got.prev).split(/\r?\n/).forEach(l => { const m = l.match(/^\s*(RN|AN)\t(.*)$/); if (m && by[m[1]]) by[m[1]].push(m[2]); });
-      TYPES.forEach(t => {
+      TYPES.filter(t => t === S.tab).concat(TYPES.filter(t => t !== S.tab)).forEach(t => {   // 보던 근무표 먼저
         if (!by[t].length) return;
         const cells = by[t].reduce((a, l) => a + l.split('\t').length - 1, 0);
         const unk = by[t].reduce((a, l) => a + l.split('\t').slice(1).filter(x => x.trim() === '?').length, 0);
