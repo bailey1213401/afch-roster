@@ -80,6 +80,15 @@
           const { error } = await sb.from('roster_wish_names').upsert({ month, names, updated_at: new Date().toISOString(), updated_by: by });
           if (error) throw error;
         },
+        // 원티드 마감 (wish_deadline.sql). 명단을 공개한 달에만 정할 수 있음
+        async getDeadline(month) {
+          const { data, error } = await sb.from('roster_wish_names').select('deadline').eq('month', month).maybeSingle();
+          if (error) throw error; return data ? { published: true, deadline: data.deadline } : { published: false, deadline: null };
+        },
+        async setDeadline(month, iso) {
+          const { data, error } = await sb.from('roster_wish_names').update({ deadline: iso }).eq('month', month).select('month');
+          if (error) throw error; if (!data || !data.length) throw new Error('먼저 [원티드 링크 만들기 · 명단 공개]를 눌러 주세요');
+        },
         // Friday 대화 기록 (ai_chat.sql)
         async chatAdd(row) { const { data, error } = await sb.from('roster_ai_chat').insert(row).select('id'); if (error) throw error; return data[0].id; },
         async chatMark(id, patch) { const { error } = await sb.from('roster_ai_chat').update(patch).eq('id', id); if (error) throw error; },
@@ -130,6 +139,11 @@
       async inboxDone(id, by) { const l = get('inbox') || []; l.forEach(x => { if (x.id === id) { x.done = true; x.done_by = by; } }); put('inbox', l); },
       async inboxDelete(id) { put('inbox', (get('inbox') || []).filter(x => x.id !== id)); },
       async publishNames(month, names) { put('names:' + month, names); },
+      async getDeadline(month) { return get('names:' + month) ? { published: true, deadline: localStorage.getItem(P + 'wishdl:' + month) || null } : { published: false, deadline: null }; },
+      async setDeadline(month, iso) {
+        if (!get('names:' + month)) throw new Error('먼저 [원티드 링크 만들기 · 명단 공개]를 눌러 주세요');
+        if (iso) localStorage.setItem(P + 'wishdl:' + month, iso); else localStorage.removeItem(P + 'wishdl:' + month);
+      },
       async chatAdd(row) { const l = get('chat') || []; const id = Date.now(); l.unshift(Object.assign({ id, at: new Date().toISOString(), by: '시험 모드', applied: false, fb_sent: false }, row)); put('chat', l.slice(0, 500)); return id; },
       async chatMark(id, patch) { const l = get('chat') || []; l.forEach(x => { if (x.id === id) Object.assign(x, patch); }); put('chat', l); },
       async chatList(n) { return (get('chat') || []).slice(0, n); },
@@ -691,7 +705,10 @@
     else if (act === 'inboxMonth') { S.inboxMonth = el.dataset.m; render(); }
     else if (act === 'inboxReload') loadInbox();
     else if (act === 'copyLink') copyText(wishLink(S.inboxMonth), '링크를 복사했습니다.');
-    else if (act === 'copyMsg') copyText('[응급실] ' + mkLabel(S.inboxMonth) + ' 원티드 신청 받습니다.\n아래 링크에서 이름·날짜·순위를 골라 보내 주세요.\n' + wishLink(S.inboxMonth), '단톡방 문구를 복사했습니다.');
+    else if (act === 'copyMsg') {
+      const mk = S.inboxMonth, pub = !S.wishPub || S.wishPub[mk] !== false;   // 마감·공개 여부는 loadInbox에서 미리 읽어 둠
+      copyText(wishMsg(mk), pub ? '단톡방 문구를 복사했습니다.' : '복사했습니다. 단, 아직 명단 공개 전이라 신청이 닫혀 있습니다 — [다음 달 준비] ②에서 링크를 만들어 주세요.');
+    }
     else if (act === 'inboxAdd') inboxAdd([el.dataset.id]);
     else if (act === 'inboxAll') inboxAdd((S.inbox || []).filter(x => !x.done).map(x => x.id));
     else if (act === 'inboxDel') {
@@ -1597,6 +1614,7 @@
   async function loadInbox() {
     const box = $('#inbox'); if (!box) return;
     const mk = S.inboxMonth;
+    store.getDeadline(mk).then(st => { (S.wishDl = S.wishDl || {})[mk] = st.deadline; (S.wishPub = S.wishPub || {})[mk] = st.published; }).catch(() => {});
     let list;
     try { list = await store.inbox(mk); } catch (e) {
       box.innerHTML = '<p class="err">받은 원티드를 불러오지 못했습니다: ' + esc(e.message) + '<br>(Supabase에 wish_inbox.sql을 아직 안 돌렸다면 먼저 돌려 주세요)</p>'; return;
@@ -1819,6 +1837,7 @@
       '<div class="bar">' + (can ? '<button class="primary" data-act="prepPublish">원티드 링크 만들기 · 명단 공개</button>' : '') +
       '<button data-act="prepGoWish">받은 원티드 보기</button><span class="sp"></span>' + stepBtn('wish', '마감 표시', '마감 취소') + '</div>' +
       (P.published ? '<p class="note">명단 공개: ' + esc(askWhen(P.published.at)) + ' · ' + esc(P.published.by) + ' (' + P.published.n + '명) · <a href="' + esc(wishLink(mk)) + '" target="_blank" rel="noopener">신청 페이지 열기</a></p>' : '<p class="note">아직 링크를 만들지 않았습니다.</p>') +
+      '<div id="prepDl" style="margin-top:8px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px"><span class="note">마감 불러오는 중…</span></div>' +
       '<div id="prepWishCount" class="note"></div></div>';
 
     // ③ 이번 달 최종본
@@ -2076,7 +2095,41 @@
     });
   }
 
+  // ---------------------------------------------------------------- 원티드 마감 (다음 달 준비 ②)
+  const dlLocal = iso => { const d = new Date(iso), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+  const dlLabel = iso => { const d = new Date(iso); return (d.getMonth() + 1) + '/' + d.getDate() + '(' + '일월화수목금토'[d.getDay()] + ') ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  async function loadPrepDl() {
+    const box = $('#prepDl'); if (!box || !S.prep) return;
+    const mk = S.prep.month, can = canPrep();
+    let st;
+    try { st = await store.getDeadline(mk); } catch (e) { box.innerHTML = '<span class="err">마감을 불러오지 못했습니다: ' + esc(e.message) + ' (wish_deadline.sql을 돌렸는지 확인)</span>'; return; }
+    if (!document.body.contains(box)) return;
+    S.wishDl = S.wishDl || {}; S.wishDl[mk] = st.deadline;
+    const open = st.published && (!st.deadline || Date.now() < new Date(st.deadline).getTime());
+    box.innerHTML = '<b>⏰ 마감</b> ' + (!st.published ? '<span class="note">링크를 만들면(명단 공개) 신청이 열리고 마감을 정할 수 있습니다.</span>'
+      : (open ? '<span style="color:#2e7d32;font-weight:700">신청 받는 중</span>' : '<span class="lv-위반">마감됨</span>') +
+        (st.deadline ? ' · ' + esc(dlLabel(st.deadline)) : ' · <span class="note">마감 일시 없음 (계속 열림)</span>')) +
+      (can && st.published ? '<div class="bar" style="margin:6px 0 0"><input type="datetime-local" id="prepDlIn" value="' + (st.deadline ? dlLocal(st.deadline) : '') + '">' +
+        '<button class="primary" data-act="prepDlSave">마감 저장</button>' +
+        (open ? '<button data-act="prepDlNow">지금 마감</button>' : '<button data-act="prepDlOpen">다시 열기 (마감 없음)</button>') + '</div>' +
+        '<div class="note">마감이 지나면 신청 페이지의 [신청하기]가 닫히고 [모두의 원티드]만 보입니다. 서버에서도 막습니다.</div>' : '');
+  }
+  async function dlSet(iso, note) {
+    if (!S.prep) return;
+    try { await store.setDeadline(S.prep.month, iso); log('prep', mkLabel(S.prep.month) + ' 원티드 ' + note); toast(note); }
+    catch (e) { toast('저장하지 못했습니다: ' + e.message); }
+    loadPrepDl();
+  }
+  function wishMsg(mk) {
+    const dl = S.wishDl && S.wishDl[mk];
+    return '[응급실] ' + mkLabel(mk) + ' 원티드 신청 받습니다.\n' +
+      (dl ? '⏰ 마감: ' + dlLabel(dl) + '까지\n' : '') +
+      '아래 링크에서 이름을 고르고 날짜·순위를 골라 보내 주세요. 모두의 원티드(겹치는 날)도 같이 볼 수 있어요.\n' + wishLink(mk) +
+      '\n\n📱 링크를 연 뒤 홈 화면에 추가해 두면 다음 달부터 앱처럼 바로 열려요. (아이폰: 사파리 공유 버튼 → 홈 화면에 추가 / 안드로이드: 크롬 ⋮ → 홈 화면에 추가)';
+  }
+
   async function loadPrepCount() {
+    loadPrepDl();
     const box = $('#prepWishCount'); if (!box || !S.prep) return;
     let list;
     try { list = await store.inbox(S.prep.month); } catch (e) { box.textContent = '제출 현황을 불러오지 못했습니다: ' + e.message; return; }
@@ -2135,7 +2188,18 @@
       idle();
       P.published = { by: S.user, at: new Date().toISOString(), n: names.length };
       log('prep', mkLabel(P.month) + ' 원티드 명단 공개 (' + names.length + '명)'); markDirty('prep'); render();
-      copyText('[응급실] ' + mkLabel(P.month) + ' 원티드 신청 받습니다.\n아래 링크에서 이름을 고르고 날짜·순위를 골라 보내 주세요.\n' + wishLink(P.month), '명단을 공개하고 단톡방 문구를 복사했습니다.');
+      copyText(wishMsg(P.month), '명단을 공개하고 단톡방 문구를 복사했습니다.' + (S.wishDl && S.wishDl[P.month] ? '' : ' 마감 일시도 정해 주세요.'));
+    } else if (act === 'prepDlSave') {
+      const v = ($('#prepDlIn') || {}).value;
+      if (!v) { toast('마감 일시를 골라 주세요.'); return; }
+      const d = new Date(v);
+      if (d.getTime() < Date.now() && !confirm('이미 지난 시각입니다. 바로 마감됩니다. 계속할까요?')) return;
+      dlSet(d.toISOString(), '마감 ' + dlLabel(d.toISOString()) + '로 저장');
+    } else if (act === 'prepDlNow') {
+      if (!confirm('지금 바로 원티드 신청을 마감합니다. 신청 페이지는 보기만 됩니다.')) return;
+      dlSet(new Date().toISOString(), '지금 마감');
+    } else if (act === 'prepDlOpen') {
+      dlSet(null, '다시 열기 (마감 없음)');
     } else if (act === 'prepSay') {
       const out = $('#prepSayOut'); const res = parseSay($('#prepSay').value, P.staff);
       S.prepSay = res.filter(r => !r.err);

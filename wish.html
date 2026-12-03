@@ -73,6 +73,10 @@
   .bd-ovl { color: #b26a00; font-weight: 700; }
   .bd-day.ovl { background: #fff8e6; margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 6px; }
   .bd-day.hot { background: #ffecec; margin: 0 -8px; padding-left: 8px; padding-right: 8px; border-radius: 6px; }
+  .dl { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; font-size: 14px; background: #fff; border: 1px solid #f1cfdc; }
+  .dl b.dd { color: #e0457b; }
+  .dl.soon { background: #fff3f7; border-color: #e0457b; }
+  .dl.closed { background: #f4f1f6; border-color: #cfc3d8; color: #5b4a66; }
   .hint { display: none; margin-top: 6px; padding: 6px 8px; border-radius: 6px; font-size: 13px; }
   .hint.on { display: block; background: #fff8e6; color: #7a4b00; }
   .hint.hot { display: block; background: #ffecec; color: #a31515; }
@@ -89,6 +93,9 @@
     <button type="button" data-v="form" class="on">✏️ 신청하기</button>
     <button type="button" data-v="board">👀 모두의 원티드 <span id="vtCount"></span></button>
   </div>
+
+  <div id="newer" class="card hidden"></div>
+  <div id="dl" class="dl hidden"></div>
 
   <div id="bad" class="card hidden">링크가 올바르지 않습니다. 근무표 담당자에게 새 링크를 받아 주세요.</div>
 
@@ -153,7 +160,30 @@
   const $ = s => document.querySelector(s);
   const WD = ['일', '월', '화', '수', '목', '금', '토'];
   const CODES = ['휴', 'D', 'E', 'N'];
+  const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
+  let sbc = null;
+  const SB = () => sbc || (sbc = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } }));
+  const isOpenRow = r => !!r && (!r.deadline || Date.now() < new Date(r.deadline).getTime());
+  /** 공개된 달 목록 [{month, deadline}] (최근 달 먼저) */
+  async function monthRows() {
+    if (LIVE) { const { data } = await SB().from('roster_wish_names').select('month,deadline').order('month', { ascending: false }).limit(6); return data || []; }
+    const out = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i), x = k && k.match(/^afch-roster:names:(\d{4}-\d{2})$/);
+      if (x) out.push({ month: x[1], deadline: localStorage.getItem('afch-roster:wishdl:' + x[1]) || null });
+    }
+    return out.sort((a, b) => (a.month < b.month ? 1 : -1));
+  }
   const m = (new URLSearchParams(location.search).get('m') || '').trim();
+  if (!m) {
+    // 홈 화면 앱처럼 달 없이 열면: 지금 열린 달(없으면 가장 최근 달)로 이동
+    monthRows().then(rows => {
+      const pick = rows.find(isOpenRow) || rows[0];
+      if (pick) location.replace('wish.html?m=' + pick.month + location.hash);
+      else { $('#bad').textContent = '아직 열린 원티드 신청이 없습니다. 담당자가 링크를 올리면 다시 열어 주세요.'; $('#bad').classList.remove('hidden'); }
+    }).catch(() => { $('#bad').classList.remove('hidden'); });
+    return;
+  }
   if (!/^\d{4}-\d{2}$/.test(m) || +m.slice(5) < 1 || +m.slice(5) > 12) { $('#bad').classList.remove('hidden'); return; }
   const Y = +m.slice(0, 4), M = +m.slice(5);
   const label = String(Y).slice(-2) + '년 ' + M + '월';
@@ -191,7 +221,46 @@
   });
   $('#add').onclick = addItem;
   addItem();
-  $('#form').classList.remove('hidden');
+  // 신청 폼은 열려 있는지(명단 공개됨 + 마감 전) 확인한 뒤에 보임
+
+  // ---------- 마감 ----------
+  let OPEN = false, DL = null, dlTimer = 0;
+  const two = n => String(n).padStart(2, '0');
+  const dlText = d => (d.getMonth() + 1) + '/' + d.getDate() + '(' + WD[d.getDay()] + ') ' + two(d.getHours()) + ':' + two(d.getMinutes());
+  function applyOpen(row) {
+    DL = row && row.deadline ? new Date(row.deadline) : null;
+    OPEN = isOpenRow(row);
+    const box = $('#dl');
+    if (OPEN) {
+      if (DL) {
+        const left = DL.getTime() - Date.now(), dd = Math.floor(left / 864e5), hh = Math.floor(left / 36e5) % 24, mm = Math.floor(left / 6e4) % 60;
+        const rest = dd >= 1 ? 'D-' + dd + ' · ' + hh + '시간 남음' : hh >= 1 ? hh + '시간 ' + mm + '분 남음' : mm + '분 남음';
+        box.innerHTML = '⏰ 마감 <b>' + dlText(DL) + '</b> · <b class="dd">' + rest + '</b>';
+        box.className = 'dl' + (left < 864e5 ? ' soon' : '');
+      } else { box.innerHTML = '⏰ 신청 받는 중 <span class="note">(마감 일시는 담당자가 정합니다)</span>'; box.className = 'dl'; }
+      $('#form').classList.remove('hidden');
+      $('#vtabs [data-v=form]').classList.remove('hidden');
+    } else {
+      box.innerHTML = row ? '🔒 <b>' + label + ' 원티드 신청이 마감되었습니다</b>' + (DL ? ' <span class="note">(' + dlText(DL) + ')</span>' : '') +
+        '<br><span class="note">신청은 닫혔고, 아래에서 모두의 원티드만 볼 수 있습니다. 바꿀 게 있으면 담당자에게 직접 말해 주세요.</span>'
+        : '🔒 <b>' + label + ' 원티드 신청이 아직 열리지 않았습니다.</b><br><span class="note">담당자가 링크를 올리면 신청할 수 있습니다.</span>';
+      box.className = 'dl closed';
+      $('#form').classList.add('hidden'); $('#ok').classList.add('hidden');
+      $('#vtabs [data-v=form]').classList.add('hidden');
+      setView('board');
+    }
+    box.classList.remove('hidden');
+    clearTimeout(dlTimer);
+    if (OPEN && DL) dlTimer = setTimeout(() => applyOpen(row), Math.min(60e3, Math.max(1000, DL.getTime() - Date.now() + 500)));
+  }
+  // 오래된 달 링크로 열었는데 더 새 달이 열려 있으면 알려 줌 (홈 화면 앱용)
+  monthRows().then(rows => {
+    const nw = rows.find(r => r.month > m && isOpenRow(r));
+    if (!nw) return;
+    const mo = +nw.month.slice(5);
+    $('#newer').innerHTML = '📢 <b>' + mo + '월 원티드 신청이 열렸습니다.</b> <a href="wish.html?m=' + nw.month + '">' + mo + '월 신청하러 가기 →</a>';
+    $('#newer').classList.remove('hidden');
+  }).catch(() => {});
 
   // 이름 고르기 목록: 담당자가 [원티드 링크 만들기]로 올린 그 달 명단 (없으면 직접 쓰기)
   const OTHER = '__other__';
@@ -215,15 +284,20 @@
     if (other) $('#name').focus();
   };
   (async () => {
+    let row = null;
+    await Promise.resolve();   // 아래 코드(현황 등)가 다 준비된 뒤에 실행
     try {
-      if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
-        const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } });
-        const { data } = await sb.from('roster_wish_names').select('names').eq('month', m).maybeSingle();
-        showNames(data && data.names);
+      if (LIVE) {
+        let r = await SB().from('roster_wish_names').select('names,deadline').eq('month', m).maybeSingle();
+        if (r.error) r = await SB().from('roster_wish_names').select('names').eq('month', m).maybeSingle();   // 마감 SQL 전
+        row = r.data || null;
       } else {
-        showNames(JSON.parse(localStorage.getItem('afch-roster:names:' + m) || 'null'));
+        const names = JSON.parse(localStorage.getItem('afch-roster:names:' + m) || 'null');
+        row = names ? { names, deadline: localStorage.getItem('afch-roster:wishdl:' + m) || null } : null;
       }
-    } catch (e) { /* 목록이 없으면 직접 쓰기 */ }
+    } catch (e) { row = null; }
+    showNames(row && row.names);
+    applyOpen(row);
   })();
 
   // ---------- 모두의 원티드 현황 (이름·날짜·근무·순위·사유·하고 싶은 말 전부 공개) ----------
@@ -363,6 +437,7 @@
   $('#form').addEventListener('submit', async e => {
     e.preventDefault();
     $('#err').textContent = '';
+    if (!OPEN) { $('#err').textContent = '신청이 마감되었습니다.'; return; }
     const c = collect();
     if (c.errs.length) { $('#err').textContent = c.errs.join('\n'); return; }
     // 다른 사람 휴무 희망과 겹치는 날이 있으면 한 번 더 확인
@@ -379,7 +454,13 @@
       window.scrollTo(0, 0);
       loadBoard();
     } catch (err) {
-      $('#err').textContent = '보내지 못했습니다. 잠시 뒤 다시 눌러 주세요. (' + (err.message || err) + ')';
+      const msg = String(err.message || err);
+      if (err.code === '42501' || /row-level security|violates/i.test(msg)) {
+        $('#err').textContent = '신청이 마감되었거나 아직 열리지 않았습니다. 담당자에게 직접 말해 주세요.';
+        OPEN = false; setTimeout(() => location.reload(), 3000);   // 3초 뒤 마감 화면으로
+        return;
+      }
+      $('#err').textContent = '보내지 못했습니다. 잠시 뒤 다시 눌러 주세요. (' + msg + ')';
     } finally { btn.disabled = false; btn.textContent = '원티드 보내기'; }
   });
   $('#again').onclick = () => {

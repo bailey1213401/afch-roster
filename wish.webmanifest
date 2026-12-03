@@ -1,6 +1,7 @@
 {
   "name": "AFCH Duty 원티드",
   "short_name": "원티드",
+  "start_url": "wish.html",
   "scope": "./",
   "display": "standalone",
   "background_color": "#fff5f9",
