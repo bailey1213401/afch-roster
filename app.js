@@ -375,6 +375,7 @@
     else if (S.tab === 'friday') { v.innerHTML = '<div class="card">불러오는 중…</div>'; fridayView(); }
     renderAskBar();
     if (tour.on) placeTour();
+    if (pres.me) { presMove(); presDraw(); }
   }
 
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (!b) return; S.tab = b.dataset.tab; closePicker(); render(); });
@@ -651,7 +652,7 @@
 
   // 칸 고르기
   let pickerEl = null;
-  function closePicker() { if (pickerEl) { pickerEl.remove(); pickerEl = null; } }
+  function closePicker() { if (pickerEl) { pickerEl.remove(); pickerEl = null; if (pres.me) presMove(null); } }
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closePicker(); });
 
   $('#view').addEventListener('click', e => {
@@ -669,6 +670,7 @@
     const p = S.rosters[type].staff[k];
     const cur = isPrev ? p.prev[d] : p.codes[d];
     const curMeta = isPrev ? '' : p.meta[d];
+    if (pres.me) presMove(type + ':' + k + ':' + (isPrev ? 'p' : 'd') + d);
     const el = document.createElement('div');
     el.className = 'picker';
     el.innerHTML = '<div class="title">' + esc(p.name) + ' · ' + (isPrev ? '전월 ' + (d - 5) + '일' : (d + 1) + '일') + ' (지금: ' + esc(cur || '빈 칸') + ')</div>' +
@@ -746,7 +748,7 @@
     else if (act === 'addHoliday') { S.config.holidays.push({ date: '', name: '' }); markDirty('config'); render(); }
     else if (act === 'delHoliday') { S.config.holidays.splice(Number(el.dataset.i), 1); markDirty('config'); render(); }
     else if (act === 'tour') startTour();
-    else if (act === 'inboxMonth') { S.inboxMonth = el.dataset.m; render(); }
+    else if (act === 'inboxMonth') { S.inboxMonth = el.dataset.m; S.inboxPicked = true; render(); }
     else if (act === 'inboxReload') loadInbox();
     else if (act === 'wishReset') wishReset();
     else if (act === 'wishText') wishTextRead();
@@ -1742,9 +1744,13 @@
   function staffAll() { return TYPES.reduce((a, t) => a.concat(S.rosters[t].staff), []); }
   function inboxCard() {
     const ms = inboxMonths();
-    if (ms.indexOf(S.inboxMonth) < 0) S.inboxMonth = ms[0];
+    // 다음 달 준비가 진행 중이면 처음엔 다음 달(지금 받고 있는 달)을 보여 줌. 사람이 고른 뒤엔 그대로
+    if (!S.inboxPicked || ms.indexOf(S.inboxMonth) < 0) S.inboxMonth = prepOn() ? ms[1] : ms[0];
     const link = wishLink(S.inboxMonth);
-    return '<div class="card"><h2>원티드 받기</h2>' +
+    const tip = prepOn() && S.inboxMonth === ms[0]
+      ? '<p style="margin:0 0 8px;padding:8px 10px;border-radius:8px;background:#fff3cd;color:#7a5a00">지금 간호사들이 내고 있는 건 <b>' + mkLabel(ms[1]) + '</b> 원티드입니다. ' +
+        '<button data-act="inboxMonth" data-m="' + ms[1] + '" class="primary">' + mkLabel(ms[1]) + ' 받은 원티드 보기</button></p>' : '';
+    return '<div class="card"><h2>원티드 받기</h2>' + tip +
       '<div class="bar">' + ms.map((mk, i) => '<button data-act="inboxMonth" data-m="' + mk + '" class="' + (S.inboxMonth === mk ? 'primary' : '') + '">' +
         mkLabel(mk) + ' 원티드 받기' + (i ? ' (다음 달)' : ' (이번 근무표)') + '</button>').join('') + '</div>' +
       '<div class="linkbox"><input id="wishLink" readonly value="' + esc(link) + '">' +
@@ -1916,7 +1922,7 @@
       '<button data-act="inboxReload">새로 받은 것 보기</button>' +
       (isCur && isAdmin() && wishTexts().length ? '<button data-act="wishText" title="사람들이 3순위 칸에 쓴 글을 Friday가 날짜별 원티드로 정리합니다 (크레딧 조금 씀)">🤖 Friday가 3순위 글 읽기 (' + wishTexts().length + '명)</button>' : '') +
       (isCur && left ? '<button class="primary" data-act="inboxAll">안 넣은 것 모두 아래 표에 넣기</button>' : '') + '</div>';
-    if (!isCur && list.length) h += '<p class="note">' + mkLabel(mk) + ' 원티드는 설정 → [다음 달 근무표 시작]을 한 뒤 아래 표에 넣을 수 있습니다.</p>';
+    if (!isCur && list.length) h += '<p class="note">' + mkLabel(mk) + ' 원티드는 잘 쌓이고 있습니다. [다음 달 준비] ④에서 새 근무표를 시작한 뒤 아래 표에 넣을 수 있습니다.</p>';
     if (!list.length) h += '<p class="note">아직 받은 원티드가 없습니다.</p>';
     else h += '<table class="list"><thead><tr><th style="width:110px">받은 시각</th><th style="width:170px">이름</th><th>원티드</th><th style="width:150px"></th></tr></thead><tbody>' +
       list.map(x => {
@@ -1963,7 +1969,8 @@
     if (!S.missLoaded) setTimeout(loadMiss, 0);
     const staffNow = staffAll(), mk = monthKey();
     if (isAdmin()) setTimeout(loadMsgs, 0);
-    let h = (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' : '') + inboxCard() + '<div class="card"><h2>원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
+    let h = (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' : '') + inboxCard() + '<div class="card"><h2>' + esc(mkLabel(monthKey())) + ' 원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
+      (prepOn() ? '<p class="note" style="margin:0 0 6px">이 표는 지금 근무표(' + esc(mkLabel(monthKey())) + ')용입니다. ' + esc(mkLabel(nextMk())) + ' 원티드는 위 [받은 원티드]에 쌓이고, [다음 달 준비] ④에서 새 근무표를 시작한 뒤 [안 넣은 것 모두 아래 표에 넣기]로 옮깁니다.</p>' : '') +
       '<p class="note">꼭 들어줘야 하는 휴가·휴무·근무(1·2순위로 확정된 것)는 근무표 칸에 직접 넣고 [원티드 순위]를 고르세요 — 그 칸은 자동 편성이 바꾸지 않습니다.<br>' +
       '여기 표는 "되면 좋은 것"입니다. 희망 = 그날 이 근무였으면, 금지 = 그날 이 근무는 빼 달라. 코드는 D·E·N·휴, 여러 개면 쉼표(예: 휴,N). 순위가 높을수록 더 지킵니다.</p>' +
       '<p class="note">원티드는 기본이 <b style="color:#2e7d32">반영</b>입니다. 못 들어준 것은 <b>[미반영]</b>을 눌러 사유를 남기세요 — 아래 <b>미반영 기록</b>에 사람별로 쌓여 다음에 챙길 때 봅니다. ' +
@@ -3146,6 +3153,133 @@
     }
   };
 
+  // ---------------------------------------------------------------- 같이 보는 사람 (구글 시트처럼)
+  // 누가 접속해 어느 탭·칸을 보고 있는지 이름 동그라미와 칸 테두리로 보여 주고, 남이 저장하면 [불러오기] 알림을 띄움.
+  // Supabase Realtime(presence·broadcast)만 쓰고 DB에는 아무것도 저장하지 않음. 시험 모드는 같은 PC의 탭끼리(BroadcastChannel).
+  const PRES_COLORS = ['#e0457b', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00897b', '#6d4c41', '#3949ab'];
+  const SAVE_WORDS = { config: '설정', 'roster:RN': 'RN 근무표', 'roster:AN': 'AN 근무표', wishes: '원티드 표', prep: '다음 달 준비', roles: '관리자 명단' };
+  const pres = { me: '', cell: null, others: {}, wishN: 0, ch: null, bc: null, timer: null };
+  const presName = () => { try { return localStorage.getItem('afch-roster:myName') || ''; } catch (e) { return ''; } };
+  const presLabel = o => o.n || String(o.u || '').split('@')[0] || '?';
+  const presColor = u => PRES_COLORS[Array.from(String(u)).reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 3) % PRES_COLORS.length];
+  const presMeta = () => ({ u: S.user, n: presName(), tab: S.tab, cell: pres.cell, id: pres.me, t: Date.now() });
+  function presSend() {
+    if (pres.ch) pres.ch.track(presMeta()).catch(() => {});
+    if (pres.bc) pres.bc.postMessage({ k: 'state', m: presMeta() });
+  }
+  let presSendTimer = null;
+  function presMove(cell) {
+    if (cell !== undefined) pres.cell = cell;
+    clearTimeout(presSendTimer); presSendTimer = setTimeout(presSend, 250);
+  }
+  function presStart() {
+    if (pres.me) return;
+    pres.me = S.user + '#' + Math.random().toString(36).slice(2, 8);   // 같은 사람이 PC·휴대폰 둘 다 열어도 따로
+    if (!store.local && store.sb) {
+      const sb = store.sb;
+      pres.ch = sb.channel('afch-admin', { config: { presence: { key: pres.me } } });
+      pres.ch.on('presence', { event: 'sync' }, () => {
+        const st = pres.ch.presenceState(), o = {};
+        Object.keys(st).forEach(k => { if (k !== pres.me && st[k][0]) o[k] = st[k][0]; });
+        pres.others = o; presDraw();
+      });
+      pres.ch.on('broadcast', { event: 'saved' }, ({ payload }) => presSaved(payload));
+      pres.ch.subscribe(s => { if (s === 'SUBSCRIBED') presSend(); });
+      // 신청 화면에 몇 명이 들어와 있는지 (이름은 모름)
+      const w = sb.channel('afch-wish');
+      w.on('presence', { event: 'sync' }, () => { pres.wishN = Object.keys(w.presenceState()).length; presDraw(); });
+      w.subscribe();
+    } else if (window.BroadcastChannel) {
+      pres.bc = new BroadcastChannel('afch-admin');
+      pres.bc.onmessage = e => {
+        const d = e.data || {};
+        if (d.k === 'state' && d.m && d.m.id !== pres.me) { pres.others[d.m.id] = d.m; presDraw(); }
+        else if (d.k === 'bye') { delete pres.others[d.id]; presDraw(); }
+        else if (d.k === 'hello') presSend();
+        else if (d.k === 'saved') presSaved(d.p);
+      };
+      pres.bc.postMessage({ k: 'hello' }); presSend();
+      pres.timer = setInterval(() => {   // 30초 넘게 소식 없는 탭은 나간 것으로
+        presSend(); const now = Date.now(); let ch = false;
+        Object.keys(pres.others).forEach(k => { if (now - pres.others[k].t > 30000) { delete pres.others[k]; ch = true; } });
+        if (ch) presDraw();
+      }, 10000);
+      window.addEventListener('pagehide', () => pres.bc.postMessage({ k: 'bye', id: pres.me }));
+    }
+    // 저장이 끝나면 다른 사람에게 알림
+    const save0 = store.save.bind(store);
+    store.save = async (key, value, at, by) => {
+      const r = await save0(key, value, at, by);
+      if (SAVE_WORDS[key]) {
+        const p = { key, by: S.user, n: presName(), id: pres.me, at: r };
+        if (pres.ch) pres.ch.send({ type: 'broadcast', event: 'saved', payload: p }).catch(() => {});
+        if (pres.bc) pres.bc.postMessage({ k: 'saved', p });
+      }
+      return r;
+    };
+    presDraw();
+  }
+  function presDraw() {
+    const box = $('#presence'); if (!box) return;
+    const list = Object.values(pres.others).sort((a, b) => presLabel(a).localeCompare(presLabel(b)));
+    const tabName = k => (TABS.find(t => t[0] === k) || [k, k])[1];
+    const dot = (o, me) => '<span class="pres-dot" data-pres="' + (me ? 'me' : '') + '" style="background:' + presColor(o.u) + '" title="' + esc(presLabel(o) + (me ? ' (나 · 눌러서 이름 바꾸기)' : ' · ' + tabName(o.tab) + (o.cell ? ' 칸 보는 중' : ''))) + '">' +
+      esc(Array.from(presLabel(o))[0] || '?') + '</span>';
+    box.innerHTML = (list.length ? list.map(o => dot(o, false)).join('') + '<span class="pres-txt">' + list.length + '명 같이 보는 중</span>' : '') +
+      dot({ u: S.user, n: presName() }, true) +
+      (pres.wishN ? '<span class="pres-txt" title="원티드 신청 화면을 열어 둔 사람 수">· 신청 화면 ' + pres.wishN + '명</span>' : '');
+    // 근무표 칸 테두리
+    document.querySelectorAll('#view td.pres-on').forEach(td => { td.classList.remove('pres-on'); td.style.boxShadow = ''; td.removeAttribute('data-pres-n'); });
+    if (S.tab === 'RN' || S.tab === 'AN') list.forEach(o => {
+      const m = /^(RN|AN):(\d+):([pd])(\d+)$/.exec(o.cell || ''); if (!m || m[1] !== S.tab) return;
+      const td = document.querySelector('#view td.cell[data-k="' + m[2] + '"][data-' + m[3] + '="' + m[4] + '"]'); if (!td) return;
+      td.classList.add('pres-on'); td.style.boxShadow = 'inset 0 0 0 3px ' + presColor(o.u); td.setAttribute('data-pres-n', presLabel(o));
+      td.style.setProperty('--pc', presColor(o.u));
+    });
+  }
+  function presSaved(p) {
+    if (!p || p.id === pres.me) return;
+    const what = SAVE_WORDS[p.key] || p.key, who = p.n || String(p.by || '').split('@')[0];
+    // 내 화면이 이미 그 내용이면 알릴 필요 없음
+    const part = Object.keys(keyOf).find(k => keyOf[k] === p.key);
+    if (part && S.at[part] && p.at && S.at[part] >= p.at) return;
+    let bar = $('#presSaved');
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'presSaved'; bar.className = 'pres-saved';
+      document.body.appendChild(bar);
+      bar.addEventListener('click', async e => {
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.b === 'load') {
+          if (Object.values(S.dirty).some(Boolean)) await flush();
+          bar.remove(); closePicker(); await loadAll(); toast('최신 내용을 불러왔습니다.');
+        } else bar.remove();
+      });
+    }
+    const items = (bar._items = bar._items || {}); items[what] = who;
+    bar.innerHTML = '<span>✏️ ' + Object.keys(items).map(k => '<b>' + esc(items[k]) + '</b>님이 ' + esc(k)).join(', ') + '를 고쳤어요.</span>' +
+      '<button data-b="load" class="primary">불러오기</button><button data-b="x" title="닫기">✕</button>';
+  }
+  (function presStyle() {
+    const st = document.createElement('style');
+    st.textContent = '#presence{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap}' +
+      '.pres-dot{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;color:#fff;font-size:12px;font-weight:700;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.12);cursor:default}' +
+      '.pres-dot[data-pres="me"]{cursor:pointer;opacity:.55}' +
+      '.pres-txt{font-size:12px;color:var(--muted);margin:0 4px}' +
+      'td.pres-on{position:relative}' +
+      'td.pres-on::after{content:attr(data-pres-n);position:absolute;left:0;top:-15px;z-index:3;background:var(--pc,#e0457b);color:#fff;font-size:10px;line-height:14px;padding:0 4px;border-radius:3px 3px 3px 0;white-space:nowrap;pointer-events:none}' +
+      '.pres-saved{position:fixed;left:50%;transform:translateX(-50%);top:12px;z-index:90;display:flex;gap:8px;align-items:center;background:#fff;border:2px solid #e0457b;border-radius:10px;padding:8px 12px;box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:14px;max-width:94vw}';
+    document.head.appendChild(st);
+    const who = $('#who');
+    if (who && !$('#presence')) { const s = document.createElement('span'); s.id = 'presence'; who.parentNode.insertBefore(s, who); }
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.pres-dot[data-pres="me"]')) return;
+      const v = prompt('다른 사람에게 보일 내 이름 (예: 윤성)', presName() || String(S.user).split('@')[0]);
+      if (v === null) return;
+      try { localStorage.setItem('afch-roster:myName', v.trim().slice(0, 12)); } catch (z) { /* 무시 */ }
+      presSend(); presDraw();
+    });
+  })();
+
   // ---------------------------------------------------------------- 시작
   async function start() {
     const hp = new URLSearchParams(location.hash.slice(1));
@@ -3161,6 +3295,7 @@
     $('#who').textContent = S.user;
     $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
     await loadAll();
+    try { presStart(); } catch (e) { /* 같이 보기는 없어도 됨 */ }
     let seen = '1';
     try { seen = localStorage.getItem('afch-roster:tourDone'); } catch (e) { /* 무시 */ }
     if (!seen) startTour();

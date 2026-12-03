@@ -431,6 +431,10 @@
   const LIVE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase);
   let sbc = null;
   const SB = () => sbc || (sbc = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } }));
+  // 관리자 화면에 "신청 화면 N명"으로 보이게 접속만 알림 (이름·내용은 안 보냄)
+  if (LIVE) setTimeout(() => {
+    try { const ch = SB().channel('afch-wish', { config: { presence: { key: Math.random().toString(36).slice(2, 10) } } }); ch.subscribe(s => { if (s === 'SUBSCRIBED') ch.track({ t: Date.now() }).catch(() => {}); }); } catch (e) { /* 없어도 됨 */ }
+  }, 1500);
   const isOpenRow = r => !!r && (!r.deadline || Date.now() < new Date(r.deadline).getTime());
   /** 공개된 달 목록 [{month, deadline}] (최근 달 먼저) */
   async function monthRows() {
