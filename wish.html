@@ -47,6 +47,23 @@
   table.rank { border-collapse: collapse; font-size: 13px; width: 100%; }
   table.rank td { padding: 3px 6px; border-bottom: 1px solid var(--soft); }
   .hidden { display: none !important; }
+  /* 모두의 원티드 현황 */
+  .bd-tabs { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+  .bd-tabs button { border: 1px solid #f1cfdc; background: #fff; border-radius: 14px; padding: 4px 12px; }
+  .bd-tabs button.on { background: #e0457b; color: #fff; border-color: #e0457b; }
+  .bd-day { display: flex; gap: 8px; padding: 7px 0; border-top: 1px solid #f6dde7; align-items: flex-start; }
+  .bd-day:first-child { border-top: 0; }
+  .bd-date { flex: none; width: 66px; font-weight: 700; }
+  .bd-date.hol { color: #c62828; }
+  .bd-date small { display: block; font-weight: 400; color: #8a6b78; font-size: 11px; }
+  .bd-who { display: flex; flex-wrap: wrap; gap: 4px; }
+  .bd-chip { border-radius: 12px; padding: 2px 8px; font-size: 13px; border: 1px solid #f1cfdc; background: #fff; white-space: nowrap; }
+  .bd-chip.r1 { border-color: #cc0000; color: #cc0000; }
+  .bd-chip.r2 { border-color: #0b5394; color: #0b5394; }
+  .bd-chip.r3 { border-color: #38761d; color: #38761d; }
+  .bd-chip.no { text-decoration: line-through; }
+  .bd-chip.me { background: #fde6ef; font-weight: 700; }
+  .bd-warn { color: #c62828; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -99,6 +116,14 @@
     <p class="note" id="okText"></p>
     <button type="button" id="again">하나 더 내기</button>
   </div>
+
+  <div id="board" class="card hidden">
+    <h2>모두의 원티드 현황 <span class="note" id="bdSum"></span></h2>
+    <div class="note" style="margin-bottom:8px">모두가 낸 원티드와 사유가 그대로 보입니다. 같은 날 휴무 희망이 많이 몰린 날은 <b style="color:#c62828">⚠</b> 표시 — 다른 날로 옮길 수 있으면 미리 바꿔 주세요.</div>
+    <div class="bd-tabs" id="bdTabs"></div>
+    <div id="bdList"></div>
+    <button type="button" id="bdReload" style="margin-top:8px">새로고침</button>
+  </div>
 </div>
 
 <script src="vendor/supabase.min.js"></script>
@@ -150,9 +175,10 @@
 
   // 이름 고르기 목록: 담당자가 [원티드 링크 만들기]로 올린 그 달 명단 (없으면 직접 쓰기)
   const OTHER = '__other__';
-  let picking = false;
+  let picking = false, NAMES = [];
   function showNames(list) {
     list = (list || []).filter(x => x && x.name);
+    NAMES = list; drawBoard();
     if (!list.length) return;
     picking = true;
     const grp = t => list.filter(x => (x.type || '') === t);
@@ -179,6 +205,65 @@
       }
     } catch (e) { /* 목록이 없으면 직접 쓰기 */ }
   })();
+
+  // ---------- 모두의 원티드 현황 (이름·날짜·근무·순위·사유·하고 싶은 말 전부 공개) ----------
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const WARN = { RN: 3, AN: 2 };     // 같은 날 휴무 희망이 이 수 이상이면 ⚠
+  let BOARD = [], bdTab = '';
+  const typeOf = n => { const x = NAMES.find(p => p.name === n); return x ? (x.type || '') : ''; };
+  async function loadBoard() {
+    try {
+      if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
+        const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+        const { data, error } = await sb.rpc('roster_wish_board', { m });
+        if (error) throw error;
+        BOARD = data || [];
+      } else {   // 시험 모드: 이 브라우저에 저장된 것
+        let list = []; try { list = JSON.parse(localStorage.getItem('afch-roster:inbox')) || []; } catch (e) { list = []; }
+        const last = {};
+        list.filter(x => x.month === m).forEach(x => { const k = String(x.name).trim().toLowerCase(); if (!last[k] || last[k].at < x.at) last[k] = x; });
+        BOARD = [];
+        Object.values(last).forEach(x => (x.items || []).forEach(i => BOARD.push({ name: String(x.name).trim(), day: +i.day, kind: i.kind || '희망', code: i.code || '', rank: +i.rank || 3, note: i.note || '', memo: x.memo || '', at: x.at })));
+      }
+      $('#board').classList.remove('hidden');
+      drawBoard();
+    } catch (e) { /* 현황 공개 설정(wish_board.sql)이 아직 없으면 숨김 */ }
+  }
+  function drawBoard() {
+    if ($('#board').classList.contains('hidden')) return;
+    const types = Array.from(new Set(NAMES.map(x => x.type).filter(Boolean)));
+    if (bdTab && types.indexOf(bdTab) < 0) bdTab = '';
+    $('#bdTabs').innerHTML = types.length > 1 ? ['', ...types].map(t => '<button type="button" data-t="' + t + '"' + (t === bdTab ? ' class="on"' : '') + '>' + (t || '전체') + '</button>').join('') : '';
+    const rows = BOARD.filter(r => !bdTab || typeOf(r.name) === bdTab);
+    const people = Array.from(new Set(rows.map(r => r.name)));
+    const total = bdTab ? NAMES.filter(x => x.type === bdTab).length : NAMES.length;
+    $('#bdSum').textContent = '· ' + people.length + '명 제출' + (total ? ' / ' + total + '명' : '');
+    const me = picking ? $('#pick').value : $('#name').value.trim();
+    const byDay = {};
+    rows.forEach(r => { (byDay[r.day] = byDay[r.day] || []).push(r); });
+    const days = Object.keys(byDay).map(Number).sort((a, b) => a - b);
+    let h = days.length ? '' : '<p class="note">아직 낸 사람이 없습니다.</p>';
+    days.forEach(d => {
+      const list = byDay[d].sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+      const off = {}; list.filter(r => r.kind === '희망' && /휴/.test(r.code)).forEach(r => { const t = typeOf(r.name) || 'RN'; off[t] = (off[t] || 0) + 1; });
+      const warn = Object.keys(off).some(t => off[t] >= (WARN[t] || 3));
+      const w = new Date(Y, M - 1, d).getDay();
+      h += '<div class="bd-day"><div class="bd-date' + (w === 0 || w === 6 ? ' hol' : '') + '">' + M + '/' + d + ' <small>(' + WD[w] + ')' +
+        (warn ? ' <span class="bd-warn">⚠ 휴무 ' + Object.values(off).reduce((a, b) => a + b, 0) + '명</span>' : '') + '</small></div><div style="flex:1">' +
+        list.map(r => '<div style="margin:2px 0"><span class="bd-chip r' + r.rank + (r.kind === '금지' ? ' no' : '') + (r.name === me ? ' me' : '') + '">' +
+          esc(r.name) + ' · ' + (r.kind === '금지' ? '금지 ' : '') + esc(r.code.replace(/휴/g, '휴무')) + ' · ' + r.rank + '순위</span>' +
+          (r.note ? ' <span class="note">' + esc(r.note) + '</span>' : '') + '</div>').join('') + '</div></div>';
+    });
+    const memos = []; const seen = {};
+    rows.forEach(r => { if (r.memo && !seen[r.name]) { seen[r.name] = 1; memos.push(r); } });
+    if (memos.length) h += '<div style="margin-top:10px;padding-top:8px;border-top:2px solid #f1cfdc"><b>하고 싶은 말</b>' +
+      memos.map(r => '<div style="margin:4px 0"><b>' + esc(r.name) + '</b> <span class="note">' + esc(r.memo) + '</span></div>').join('') + '</div>';
+    $('#bdList').innerHTML = h;
+  }
+  $('#bdTabs').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { bdTab = b.dataset.t; drawBoard(); } });
+  $('#bdReload').onclick = loadBoard;
+  $('#pick').addEventListener('change', drawBoard);
+  loadBoard();
 
   function collect() {
     const errs = [];
@@ -228,6 +313,7 @@
       $('#okText').textContent = c.name + ' · ' + label + ' 원티드 ' + c.items.length + '건을 보냈습니다. 고칠 게 있으면 다시 내 주세요.';
       $('#ok').classList.remove('hidden');
       window.scrollTo(0, 0);
+      loadBoard();
     } catch (err) {
       $('#err').textContent = '보내지 못했습니다. 잠시 뒤 다시 눌러 주세요. (' + (err.message || err) + ')';
     } finally { btn.disabled = false; btn.textContent = '원티드 보내기'; }
