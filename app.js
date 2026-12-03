@@ -2335,7 +2335,8 @@
     const stepBtn = (k, on, off) => can ? (st[k] ? '<button data-act="prepStep" data-k="' + k + '" data-v="0">' + (off || '완료 취소') + '</button>' : '<button class="primary step" data-act="prepStep" data-k="' + k + '" data-v="1">' + (on || '완료 표시') + '</button>') : '';
     const ph = P.photos || {};
     const phLine = (k, label) => '<div>' + label + ': ' + (ph[k] ? '<span style="color:#2e7d32;font-weight:700">' + (ph[k].read ? '자동으로 읽음 ✓' : '메일로 보냄 ✓') + '</span> <span class="note">' + ph[k].n + '장 · ' + esc(askWhen(ph[k].at)) + ' · ' + esc(ph[k].by) + '</span>' : '<span class="lv-주의">아직 안 올림</span>') + '</div>';
-    h += '<div class="card"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p>' +
+    // 맨 위 사진 카드: ①명단·③최종본이 다 끝나면 더 할 일이 없으므로 흐리게
+    h += '<div class="card' + (st.staff && st.prev ? ' stepdone' : '') + '"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p>' +
       (st.prev ? '<div>③ ' + S.config.month + '월 근무표 최종본: <span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">(다시 할 필요 없음)</span></div>' : phLine('prev', S.config.month + '월 근무표 최종본 사진')) +
       (st.staff ? '<div>① ' + nm.replace(/^\d+년 /, '') + ' 명단: <span style="color:#2e7d32;font-weight:700">완료 ✓</span></div>' : phLine('staff', nm.replace(/^\d+년 /, '') + ' 명단(grade) 사진')) +
       (can && !P.done ? '<div class="bar" style="margin-top:8px"><button class="primary" data-act="prepPhotos">사진 올리기</button><span class="note">올리면 Claude가 읽어서 ①명단·③근무표 미리 보기를 띄웁니다. 확인 후 넣으세요.</span></div>' : '') + '</div>';
