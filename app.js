@@ -76,6 +76,17 @@
         },
         async inboxDone(id, by) { const { error } = await sb.from('roster_wish_inbox').update({ done: true, done_by: by }).eq('id', id); if (error) throw error; },
         async inboxDelete(id) { const { error } = await sb.from('roster_wish_inbox').delete().eq('id', id); if (error) throw error; },
+        // 원티드 초기화·되돌리기 (wish_reset.sql)
+        async inboxDeleteMonth(month) { const { error } = await sb.from('roster_wish_inbox').delete().eq('month', month); if (error) throw error; },
+        async inboxRestore(rows) {
+          if (!rows.length) return;
+          const { error } = await sb.from('roster_wish_inbox').upsert(rows.map(r => ({ id: r.id, at: r.at, month: r.month, name: r.name, items: r.items, memo: r.memo, done: !!r.done, done_by: r.done_by || null })), { onConflict: 'id', ignoreDuplicates: true });
+          if (error) throw error;
+        },
+        async wishBaks() {
+          const { data, error } = await sb.from('roster_kv').select('key,value').like('key', 'wishbak:%').order('key', { ascending: false }).limit(10);
+          if (error) throw error; return (data || []).map(r => ({ key: r.key, v: r.value || {} }));
+        },
         async publishNames(month, names, by) {
           const { error } = await sb.from('roster_wish_names').upsert({ month, names, updated_at: new Date().toISOString(), updated_by: by });
           if (error) throw error;
@@ -148,6 +159,16 @@
       async inbox(month) { return (get('inbox') || []).filter(x => x.month === month); },
       async inboxDone(id, by) { const l = get('inbox') || []; l.forEach(x => { if (x.id === id) { x.done = true; x.done_by = by; } }); put('inbox', l); },
       async inboxDelete(id) { put('inbox', (get('inbox') || []).filter(x => x.id !== id)); },
+      async inboxDeleteMonth(month) { put('inbox', (get('inbox') || []).filter(x => x.month !== month)); },
+      async inboxRestore(rows) { const l = get('inbox') || []; rows.forEach(r => { if (!l.some(x => x.id === r.id)) l.push(r); }); put('inbox', l); },
+      async wishBaks() {
+        const out = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.indexOf(P + 'wishbak:') === 0) { const v = get(k.slice(P.length)); if (v) out.push({ key: k.slice(P.length), v: v.value || {} }); }
+        }
+        return out.sort((a, b) => (a.key < b.key ? 1 : -1)).slice(0, 10);
+      },
       async publishNames(month, names) { put('names:' + month, names); },
       async getDeadline(month) { return get('names:' + month) ? { published: true, deadline: localStorage.getItem(P + 'wishdl:' + month) || null } : { published: false, deadline: null }; },
       async setDeadline(month, iso) {
@@ -720,6 +741,8 @@
     else if (act === 'tour') startTour();
     else if (act === 'inboxMonth') { S.inboxMonth = el.dataset.m; render(); }
     else if (act === 'inboxReload') loadInbox();
+    else if (act === 'wishReset') wishReset();
+    else if (act === 'wishUndo') wishUndo(el.dataset.key);
     else if (act === 'copyLink') copyText(wishLink(S.inboxMonth), '링크를 복사했습니다.');
     else if (act === 'copyMsg') {
       const mk = S.inboxMonth, pub = !S.wishPub || S.wishPub[mk] !== false;   // 마감·공개 여부는 loadInbox에서 미리 읽어 둠
@@ -1714,7 +1737,96 @@
       '<div class="linkbox"><input id="wishLink" readonly value="' + esc(link) + '">' +
       '<button data-act="copyLink">링크 복사</button><button data-act="copyMsg">단톡방 문구 복사</button><a href="' + esc(link) + '" target="_blank" rel="noopener"><button>열어 보기</button></a></div>' +
       '<p class="note">이 링크를 단톡방에 올리면 로그인 없이 원티드를 낼 수 있습니다. 낸 원티드(사유·하고 싶은 말 포함)는 신청 페이지의 [모두의 원티드]에서 모두가 볼 수 있습니다.</p>' +
-      '<div id="inbox"><p class="note">불러오는 중…</p></div></div>';
+      '<div id="inbox"><p class="note">불러오는 중…</p></div>' +
+      (isAdmin() ? '<div class="bar" style="margin-top:10px;border-top:1px dashed var(--line);padding-top:8px"><button class="danger" data-act="wishReset">🗑 원티드 초기화</button>' +
+        '<span id="wishUndo" class="note"></span></div>' : '') + '</div>';
+  }
+  // 🗑 원티드 초기화: 지우기 전에 백업(roster_kv 'wishbak:…') + 버전 저장. [되돌리기]로 그대로 복구
+  async function loadWishUndo() {
+    const box = $('#wishUndo'); if (!box) return;
+    let list = []; try { list = await store.wishBaks(); } catch (e) { box.textContent = ''; return; }
+    const b = list.find(x => !x.v.restored);
+    box.innerHTML = b ? '마지막 초기화: ' + esc(askWhen(b.v.at)) + ' · ' + esc(b.v.by || '') + ' (받은 원티드 ' + (b.v.inbox || []).length + '건 · 표 ' + (b.v.wishes || []).length + '줄 · 근무표 칸 ' + (b.v.cells || []).length + '개) ' +
+      '<button data-act="wishUndo" data-key="' + esc(b.key) + '">↩ 되돌리기</button>' : '';
+  }
+  function wishCells() {
+    const out = [];
+    TYPES.forEach(t => S.rosters[t].staff.forEach(p => p.codes.forEach((c, d) => {
+      const m = String((p.meta || [])[d] || '');
+      if (c && /^[123]$/.test(m)) out.push({ t, name: p.name, d, code: c, meta: m });
+    })));
+    return out;
+  }
+  async function wishReset() {
+    const mk = S.inboxMonth || inboxMonths()[0], cm = monthKey();
+    let inbox = []; try { inbox = await store.inbox(mk); } catch (e) { inbox = []; }
+    const cells = wishCells();
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    const row = (k, on, label, n, note) => '<label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" data-k="' + k + '"' + (on ? ' checked' : '') + (n ? '' : ' disabled') + '>' +
+      '<span><b>' + label + '</b> · ' + n + (k === 'cells' ? '칸' : k === 'wishes' ? '줄' : '건') + (note ? '<br><span class="note">' + note + '</span>' : '') + '</span></label>';
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(480px,94vw)">' +
+      '<h2 style="margin:0 0 6px;font-size:16px">🗑 원티드 초기화</h2>' +
+      '<p class="note" style="margin:0 0 6px">지울 것을 고르세요. 지우기 전에 <b>자동으로 백업</b>하므로 원티드 탭의 <b>[↩ 되돌리기]</b>로 그대로 되살릴 수 있습니다.</p>' +
+      row('inbox', true, mkLabel(mk) + ' 받은 원티드 (신청 화면에서 낸 것)', inbox.length, '신청 페이지의 [모두의 원티드]에서도 사라집니다.') +
+      row('wishes', true, mkLabel(cm) + ' 원티드 표', S.wishes.length, '') +
+      row('cells', false, mkLabel(cm) + ' 근무표에 넣은 원티드 칸 (빨강·파랑·초록 글씨)', cells.length, '확정된 휴가가 섞여 있을 수 있어 기본은 안 지웁니다. 지우면 빈 칸이 됩니다.') +
+      '<div class="err" id="wrErr"></div>' +
+      '<div class="bar" style="margin:14px 0 0;justify-content:flex-end"><button data-b="close">닫기</button><button class="primary" data-b="go" style="background:#c62828;border-color:#c62828">초기화</button></div></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      if (b.dataset.b === 'close') { el.remove(); return; }
+      const on = k => { const x = el.querySelector('input[data-k=' + k + ']'); return x && x.checked && !x.disabled; };
+      const doI = on('inbox'), doW = on('wishes'), doC = on('cells');
+      if (!doI && !doW && !doC) { $('#wrErr').textContent = '지울 것을 하나 이상 골라 주세요.'; return; }
+      if (!confirm('고른 원티드를 지웁니다. 백업해 두므로 [↩ 되돌리기]로 되살릴 수 있습니다. 계속할까요?')) return;
+      el.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
+      busy('백업하고 초기화하는 중…');
+      try {
+        await snapshot('원티드 초기화 직전');
+        const at = new Date().toISOString();
+        const bak = { at, by: S.user, month: mk, cur: cm, inbox: doI ? inbox : [], wishes: doW ? S.wishes.slice() : [], cells: doC ? cells : [], restored: null };
+        await store.save('wishbak:' + at, bak, null, S.user);
+        if (doI) await store.inboxDeleteMonth(mk);
+        if (doW) { S.wishes = []; markDirty('wishes'); }
+        if (doC) {
+          cells.forEach(x => { const p = S.rosters[x.t].staff.find(s => s.name === x.name); if (p) { p.codes[x.d] = ''; p.meta[x.d] = ''; } });
+          TYPES.forEach(t => { if (cells.some(x => x.t === t)) { markDirty(t); S.check[t] = null; } });
+        }
+        log('wishes', '원티드 초기화: 받은 원티드 ' + bak.inbox.length + '건 · 표 ' + bak.wishes.length + '줄 · 근무표 칸 ' + bak.cells.length + '개 (백업 ' + at + ')');
+        el.remove(); render();
+        toast('초기화했습니다. 원티드 탭의 [↩ 되돌리기]로 되살릴 수 있습니다.');
+      } catch (err) {
+        $('#wrErr').textContent = '초기화하지 못했습니다: ' + err.message;
+        el.querySelectorAll('button,input').forEach(x => { x.disabled = false; });
+      } finally { idle(); }
+    });
+  }
+  async function wishUndo(key) {
+    const row = await store.load(key).catch(() => null);
+    const v = row && row.value; if (!v || v.restored) { toast('되돌릴 백업이 없습니다.'); return; }
+    const parts = [];
+    if ((v.inbox || []).length) parts.push(mkLabel(v.month) + ' 받은 원티드 ' + v.inbox.length + '건');
+    if ((v.wishes || []).length) parts.push('원티드 표 ' + v.wishes.length + '줄' + (v.cur !== monthKey() ? ' (' + mkLabel(v.cur) + ' 것이라 지금 달과 다름)' : ''));
+    if ((v.cells || []).length) parts.push('근무표 원티드 칸 ' + v.cells.length + '개 (지금 빈 칸에만)');
+    if (!confirm(askWhen(v.at) + ' 초기화를 되돌립니다.\n' + parts.join('\n') + '\n\n계속할까요?')) return;
+    busy('되돌리는 중…');
+    try {
+      if ((v.inbox || []).length) await store.inboxRestore(v.inbox);
+      if ((v.wishes || []).length && v.cur === monthKey()) { S.wishes = v.wishes.concat(S.wishes); markDirty('wishes'); }
+      let nc = 0;
+      if ((v.cells || []).length && v.cur === monthKey()) {
+        v.cells.forEach(x => { const p = S.rosters[x.t].staff.find(s => s.name === x.name); if (p && !p.codes[x.d]) { p.codes[x.d] = x.code; p.meta[x.d] = x.meta; nc++; } });
+        TYPES.forEach(t => { if (v.cells.some(x => x.t === t)) { markDirty(t); S.check[t] = null; } });
+      }
+      v.restored = { by: S.user, at: new Date().toISOString() };
+      await store.save(key, v, row.at, S.user);
+      log('wishes', '원티드 초기화 되돌리기 (' + askWhen(v.at) + '): ' + parts.join(', ') + (v.cells && v.cells.length ? ' · 칸 ' + nc + '개 되살림' : ''));
+      render(); toast('되돌렸습니다.');
+    } catch (err) {
+      toast('되돌리지 못했습니다: ' + err.message + (/row-level|42501|policy/i.test(String(err.message)) ? ' (wish_reset.sql을 먼저 돌려 주세요)' : ''));
+    } finally { idle(); }
   }
   async function loadInbox() {
     const box = $('#inbox'); if (!box) return;
@@ -1726,6 +1838,7 @@
     }
     if (S.tab !== 'wish' || S.inboxMonth !== mk) return;
     S.inbox = list;
+    loadWishUndo();
     const isCur = mk === inboxMonths()[0];
     const staff = staffAll();
     const left = list.filter(x => !x.done).length;
@@ -1949,7 +2062,8 @@
     // ③ 이번 달 최종본
     h += '<div class="card"><h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
       '<p class="note">위 [사진 올리기]로 최종본 사진을 올리면 Claude가 읽어 RN·AN을 차례로 넣습니다. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
-      TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">넣음 ✓</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
+      (can && !st.prev ? '<div class="bar"><button class="primary" data-act="prepCurrent">✓ 지금 RN·AN 표가 최종본 (사진 없이)</button><span class="note">RN·AN 근무표 탭을 이미 최신으로 고쳐 두었으면 이것만 누르면 됩니다 (크레딧 안 씀).</span></div>' : '') +
+      TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">' + (x.current ? '지금 표 사용 ✓' : '넣음 ✓') + '</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
       '<div class="bar">' + (can ? TYPES.map(t => '<button data-act="photo" data-type="' + t + '">' + t + ' 사진 올리기</button><button data-act="prepPaste" data-type="' + t + '">' + t + ' 붙여넣기</button>').join('') : '') +
       '<span class="sp"></span>' + stepBtn('prev') + '</div></div>';
 
@@ -2024,6 +2138,23 @@
     catch (e) { toast('저장하지 못했습니다. 관리자만 바꿀 수 있습니다. (' + e.message + ')'); }
   }
 
+  // ③ 최종본: RN·AN 탭을 이미 최신으로 고쳐 두었으면 사진 없이 지금 표를 최종본으로 씀
+  function markCurrentFinal() {
+    const P = S.prep; if (!P || P.done) return false;
+    const cm = S.config.month + '월';
+    const n = t => S.rosters[t].staff.reduce((a, p) => a + p.codes.filter(Boolean).length, 0);
+    const empty = TYPES.filter(t => !S.rosters[t].staff.length);
+    if (empty.length) { toast(empty.join('·') + ' 근무표가 비어 있습니다. 사진이나 붙여넣기로 넣어 주세요.'); return false; }
+    if (!confirm('지금 RN·AN 근무표 탭의 ' + cm + ' 표가 간호에서 마지막으로 고친 최종본과 같나요?\n같으면 사진 없이 ③을 완료로 표시합니다.')) return false;
+    const at = new Date().toISOString();
+    P.pasted = P.pasted || {};
+    TYPES.forEach(t => { P.pasted[t] = { by: S.user, at, n: n(t), current: true }; });
+    P.steps.prev = { by: S.user, at };
+    log('prep', '준비 단계 prev 완료: 지금 RN·AN 표를 ' + cm + ' 최종본으로 씀 (사진 없이)');
+    markDirty('prep'); render();
+    return true;
+  }
+
   // [준비 시작] 직후 뜨는 사진 창: 이번 달 근무표 최종본 + 다음 달 명단(grade) — 관리자 메일로 보냄
   function prepPhotoDialog() {
     const P = S.prep; if (!P) return;
@@ -2039,7 +2170,8 @@
     el.innerHTML = '<div class="box" style="text-align:left;width:min(520px,94vw);max-height:92vh;overflow:auto">' +
       '<h2 style="margin:0 0 6px;font-size:16px">' + nm + ' 준비: 사진 올리기</h2>' +
       '<p class="note" style="margin:0 0 10px">두 가지를 찍어 올려 주세요. 표 전체가 반듯하게, 글자가 또렷하게 나오면 됩니다. (각 ' + PHOTO_MAX + '장까지)</p>' +
-      slot('prev', '1. ' + cm + ' 근무표 최종본 (RN·AN)', '간호에서 마지막으로 고친 ' + cm + ' 근무표입니다.') +
+      slot('prev', '1. ' + cm + ' 근무표 최종본 (RN·AN)', '간호에서 마지막으로 고친 ' + cm + ' 근무표입니다. ' +
+        '<b>RN·AN 근무표 탭이 이미 최종본과 같으면</b> 사진 없이 아래 단추를 누르세요 (크레딧 안 씀).<br><button type="button" data-b="current" style="margin-top:6px">✓ 지금 RN·AN 표가 최종본 (사진 안 올림)</button>') +
       slot('staff', '2. ' + nm.replace(/^\d+년 /, '') + ' 명단 (grade)', 'grade는 평소처럼 <b>굵은 실선으로 나눈 그대로</b> 찍으면 됩니다. 전입·전출·파견·휴가도 적혀 있으면 같이 읽습니다.') +
       '<label style="display:block;margin-bottom:4px"><b>하고 싶은 말</b> <span class="note">(선택)</span></label>' +
       '<input id="ppMemo" type="text" maxlength="300" placeholder="예: 김지현 1월 5일 전입, 15일 이후만 고쳤습니다" style="width:100%">' +
@@ -2063,6 +2195,14 @@
     el.addEventListener('click', async e => {
       const b = e.target.closest('button[data-b]'); if (!b) return;
       if (b.dataset.b === 'close') { el.remove(); return; }
+      if (b.dataset.b === 'current') {
+        if (!markCurrentFinal()) return;
+        const box = b.closest('div[style]');
+        box.innerHTML = '<b>1. ' + cm + ' 근무표 최종본</b> <span style="color:#2e7d32;font-weight:700">지금 RN·AN 표를 최종본으로 씀 ✓</span>';
+        photos.prev = []; sendBtn.disabled = !photos.staff.length;
+        toast('③ ' + cm + ' 최종본을 완료로 표시했습니다. 명단 사진만 올리거나 [나중에]를 누르세요.');
+        return;
+      }
       const memo = $('#ppMemo').value.trim(), stampName = stamp();
       const jobs = [['prev', '[근무표 사진] ' + cm + ' 최종본', cm + ' 근무표 최종본', '사진을 Claude에 올려 "붙여넣기용 글자"를 받은 뒤, [다음 달 준비] ③ 붙여넣기로 넣으세요.'],
         ['staff', '[명단 사진] ' + nm.replace(/^\d+년 /, '') + ' 명단', nm.replace(/^\d+년 /, '') + ' 명단', '사진을 Claude에 올려 명단(굵은 실선 = grade 구분)을 읽은 뒤, [다음 달 준비] ① 명단 표를 고치세요.']].filter(j => photos[j[0]].length);
@@ -2323,6 +2463,7 @@
     }
     if (!P) return;
     if (act === 'prepPhotos') { prepPhotoDialog(); return; }
+    if (act === 'prepCurrent') { markCurrentFinal(); return; }
     if (act === 'prepStep') {
       const k = el.dataset.k, on = el.dataset.v === '1';
       P.steps[k] = on ? { by: S.user, at: new Date().toISOString() } : null;

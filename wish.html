@@ -11,6 +11,17 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="원티드">
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
+<script>
+// 카카오톡 등 앱 안 브라우저에서는 "홈 화면에 추가"가 없음 → 크롬(안드로이드)·사파리(아이폰)로 다시 엶
+(function () {
+  var ua = navigator.userAgent || '', url = location.href;
+  window.AFCH_INAPP = /KAKAOTALK|NAVER\(inapp|Line\/|Instagram|FBAN|FBAV|DaumApps|everytimeApp/i.test(ua) || /; wv\)/.test(ua);
+  if (/KAKAOTALK/i.test(ua)) { location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(url); return; }
+  if (window.AFCH_INAPP && /Android/i.test(ua)) {
+    location.href = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(url) + ';end';
+  }
+})();
+</script>
 <style>
   :root { --bg: #fff5f9; --panel: #ffffff; --ink: #3a2530; --muted: #8a6b78; --line: #f3cfdd;
     --accent: #e0457b; --accent-d: #c2336a; --soft: #fde4ee; --danger: #c62828; }
@@ -104,6 +115,8 @@
     <div><h1 id="title">원티드 신청</h1><div class="sub">국군수도병원 응급실 간호 근무표</div></div>
   </div>
 
+  <div id="install" class="dl hidden" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
+
   <div class="vtabs hidden" id="vtabs">
     <button type="button" data-v="form" class="on">✏️ 신청하기</button>
     <button type="button" data-v="board">👀 모두의 원티드 <span id="vtCount"></span></button>
@@ -179,6 +192,40 @@
   </div>
 </div>
 
+<script>
+// 📲 홈 화면에 추가 안내 (이미 앱으로 열었거나 ✕를 눌렀으면 안 보임)
+(function () {
+  var box = document.getElementById('install'), ua = navigator.userAgent || '';
+  var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+  if (standalone || localStorage.getItem('afch-wish:noInstall')) return;
+  var ios = /iPhone|iPad|iPod/i.test(ua), deferred = null, shown = false;
+  function show(html) {
+    shown = true;
+    box.innerHTML = '<span style="flex:1 1 200px">' + html + '</span><button type="button" data-x="1" title="그만 보기" style="padding:4px 10px">✕</button>';
+    box.classList.remove('hidden');
+  }
+  box.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.x) { box.classList.add('hidden'); try { localStorage.setItem('afch-wish:noInstall', '1'); } catch (z) { /* 무시 */ } return; }
+    if (b.dataset.open) { location.href = /KAKAOTALK/i.test(ua) ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href) : 'intent://' + location.href.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end'; return; }
+    if (b.dataset.add && deferred) { deferred.prompt(); deferred.userChoice.then(function () { deferred = null; box.classList.add('hidden'); }); }
+  });
+  if (window.AFCH_INAPP) {
+    show('📲 <b>카카오톡 안에서는 홈 화면에 추가가 안 됩니다.</b><br><span class="note">' + (ios ? '오른쪽 아래 <b>⋯</b> → <b>Safari로 열기</b>' : '오른쪽 위 <b>⋮</b> → <b>다른 브라우저로 열기</b>') + ' 를 누른 뒤 추가하세요.</span> <button type="button" data-open="1" style="margin-top:4px">' + (ios ? 'Safari' : '크롬') + '으로 열기</button>');
+    return;
+  }
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault(); deferred = e;
+    show('📲 <b>홈 화면에 추가</b>하면 앱처럼 바로 열 수 있습니다. <button type="button" class="primary" data-add="1" style="width:auto;padding:6px 14px;font-size:14px">홈 화면에 추가</button>');
+  });
+  window.addEventListener('appinstalled', function () { box.classList.add('hidden'); });
+  setTimeout(function () {
+    if (shown) return;
+    if (ios) show('📲 <b>홈 화면에 추가</b>: 아래 <b>공유(□↑)</b> → <b>홈 화면에 추가</b>를 누르면 앱처럼 열 수 있습니다.');
+    else if (/Android/i.test(ua)) show('📲 <b>홈 화면에 추가</b>: 오른쪽 위 <b>⋮</b> → <b>홈 화면에 추가</b> (또는 <b>앱 설치</b>)를 누르면 앱처럼 열 수 있습니다.');
+  }, 2500);
+})();
+</script>
 <script src="vendor/supabase.min.js"></script>
 <script src="config.js"></script>
 <script>
