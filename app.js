@@ -1947,7 +1947,9 @@
     else h += '<table class="list"><thead><tr><th style="width:110px">받은 시각</th><th style="width:170px">이름</th><th>원티드</th><th style="width:150px"></th></tr></thead><tbody>' +
       list.map(x => {
         const full = findStaffName(staff, String(x.name).trim());
-        const items = (x.items || []).map(it => it.kind === '글'
+        const items = (x.items || []).map(it => it.kind === '없음'
+          ? '<div class="note">' + esc(it.rank) + '순위 없음</div>'
+          : it.kind === '글'
           ? '<div style="margin:3px 0;padding:4px 6px;background:#f6f1ff;border-radius:6px"><b>3순위(글)</b> ' + esc(it.note) + '</div>'
           : '<div>' + esc(it.day) + '일 ' + esc(it.kind === '금지' ? '불희망' : it.kind) + ' <b>' + esc(it.code === '휴' ? '휴무' : it.code) + '</b> · ' + esc(it.rank) + '순위' + (it.note ? ' <span class="note">(' + esc(it.note) + ')</span>' : '') + '</div>').join('');
         return '<tr style="' + (x.done ? 'opacity:.5' : '') + '"><td>' + esc(new Date(x.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</td>' +
@@ -2797,12 +2799,26 @@
     try { list = await store.inbox(S.prep.month); } catch (e) { box.textContent = '제출 현황을 불러오지 못했습니다: ' + e.message; return; }
     if (!document.body.contains(box)) return;
     const staff = S.prep.staff.filter(p => p.name);
-    const got = {};
-    list.forEach(x => { const n = findStaffName(staff, String(x.name).trim()); if (n) got[n] = 1; });
+    const got = {};   // 사람마다 마지막에 낸 것
+    list.forEach(x => { const n = findStaffName(staff, String(x.name).trim()); if (n && (!got[n] || got[n].at < x.at)) got[n] = x; });
     const missing = staff.filter(p => !got[p.name]).map(p => p.name);
     const odd = list.filter(x => !findStaffName(staff, String(x.name).trim())).length;
-    box.innerHTML = '<b>제출 ' + Object.keys(got).length + '명 / ' + staff.length + '명</b>' + (odd ? ' · 명단에 없는 이름 ' + odd + '건' : '') +
-      (missing.length && missing.length < staff.length ? '<br>아직 안 낸 사람: ' + missing.map(esc).join(', ') : '');
+    // 순위별: 날짜 수 / 글 / 없음
+    const sum = x => {
+      const it = x.items || [], no = r => it.some(i => i.kind === '없음' && +i.rank === r);
+      const days = r => it.filter(i => Number(i.day) && +i.rank === r).length;
+      const parts = [1, 2].map(r => no(r) ? r + '순위 없음' : days(r) ? r + '순위 ' + days(r) + '일' : r + '순위 -');
+      parts.push(no(3) ? '3순위 없음' : it.some(i => i.kind === '글') ? '3순위 글' : '3순위 -');
+      return { allNo: [1, 2, 3].every(no), text: parts.join(' · ') };
+    };
+    const rows = staff.filter(p => got[p.name]).map(p => Object.assign({ name: p.name }, sum(got[p.name])));
+    const noN = rows.filter(r => r.allNo);
+    box.innerHTML = '<b>제출 ' + rows.length + '명 / ' + staff.length + '명</b>' + (noN.length ? ' <span class="note">(그중 원티드 없음 ' + noN.length + '명: ' + noN.map(r => esc(r.name)).join(', ') + ')</span>' : '') +
+      (odd ? ' · 명단에 없는 이름 ' + odd + '건' : '') +
+      (missing.length && missing.length < staff.length ? '<br>아직 안 낸 사람: ' + missing.map(esc).join(', ') : '') +
+      (rows.length ? '<details style="margin-top:4px"><summary style="cursor:pointer">사람별로 보기 (마지막에 낸 것)</summary><table class="list" style="max-width:560px"><tbody>' +
+        rows.map(r => '<tr><td>' + esc(r.name) + '</td><td class="note">' + esc(r.allNo ? '원티드 없음' : r.text) + '</td></tr>').join('') +
+        missing.map(n => '<tr><td>' + esc(n) + '</td><td class="lv-주의">아직 안 냄</td></tr>').join('') + '</tbody></table></details>' : '');
   }
 
   async function prepAction(act, el) {
