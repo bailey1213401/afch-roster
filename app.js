@@ -783,7 +783,15 @@
       copyText(wishMsg(mk), pub ? '단톡방 문구를 복사했습니다.' : '복사했습니다. 단, 아직 명단 공개 전이라 신청이 닫혀 있습니다 — [다음 달 준비] ②에서 링크를 만들어 주세요.');
     }
     else if (act === 'inboxAdd') inboxAdd([el.dataset.id]);
-    else if (act === 'inboxAll') inboxAdd((S.inbox || []).filter(x => !x.done).map(x => x.id));
+    else if (act === 'inboxAll') {
+      // 여러 번 낸 사람은 마지막에 낸 것만 넣음 (신청 화면 안내: "마지막에 낸 것만 반영"). 예전 것은 넣음 표시만.
+      const last = {};
+      (S.inbox || []).forEach(x => { const k = String(x.name).trim(); if (!last[k] || String(last[k].at) < String(x.at)) last[k] = x; });
+      const old = (S.inbox || []).filter(x => !x.done && last[String(x.name).trim()] !== x);
+      for (const x of old) { try { await store.inboxDone(x.id, S.user); x.done = true; } catch (e) { /* 무시 */ } }
+      await inboxAdd(Object.values(last).filter(x => !x.done).map(x => x.id));
+      if (old.length) toast('예전에 낸 ' + old.length + '건은 같은 사람이 다시 낸 것이 있어 건너뛰었습니다 (마지막 것만 넣음).');
+    }
     else if (act === 'inboxDel') {
       const x = (S.inbox || []).find(r => String(r.id) === String(el.dataset.id)); if (!x) return;
       if (!confirm(x.name + '님이 낸 원티드를 받은 목록에서 지웁니다. (아래 표에 이미 넣은 줄은 그대로)')) return;
@@ -808,6 +816,24 @@
     return n;
   }
 
+  // 자동 편성 전에 꼭 지킬 원티드를 빈 칸에 먼저 넣음 (구글 시트 때와 같은 규칙):
+  //  휴가·교육·인사(정·청·교 등)는 순위와 상관없이, 근무·휴무는 1·2순위만. 3순위 근무·휴무는 편성이 되도록 맞춤.
+  //  이미 글자가 있는 칸(직접 넣은 칸)은 건드리지 않음. 글자색 = 순위(빨강·파랑·초록). 되돌리기는 편성 직전 버전으로.
+  function pinWishes(type) {
+    const ro = S.rosters[type], days = monthDays();
+    let n = 0;
+    (S.wishes || []).forEach(w => {
+      if (w.kind !== '희망') return;
+      const code0 = String(w.code || '').trim() === '오프' ? '휴' : String(w.code || '').trim();
+      const d = parseInt(w.day, 10) - 1, rank = parseInt(w.rank, 10) || 0;
+      if (!code0 || code0.indexOf(',') >= 0 || isNaN(d) || d < 0 || d >= days.length || !isPinned(code0, rank)) return;
+      const name = findStaffName(ro.staff, String(w.name || '').trim()); if (!name) return;
+      const p = ro.staff.find(s => s.name === name); if (!p || p.codes[d]) return;
+      p.codes[d] = codeForDay(code0, days[d].holiday); p.meta[d] = String(rank || 3); n++;
+    });
+    return n;
+  }
+
   const GEN_SEC = 60;   // 자동 편성 시간(초). 바꾸려면 이 숫자만 고치기
   const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 
@@ -815,6 +841,7 @@
     if (!confirm(type + ' 자동 편성을 합니다 (약 ' + mmss(sec) + ').\n\n자동 편성(파란 글씨) 칸을 지우고 다시 짭니다.\n직접 넣은 칸(검정)과 원티드(색 글씨)는 그대로 둡니다.\n(지금 상태는 버전으로 자동 저장됩니다)')) return;
     busy('버전 저장 중…'); try { await snapshot(type + ' 자동 편성 직전'); } finally { idle(); }
     clearAuto(type);
+    const pinned = pinWishes(type);
     const input = buildInput(type);
     let w;
     try { w = new Worker('worker.js'); } catch (e) { alert('이 브라우저에서는 자동 편성을 돌릴 수 없습니다: ' + e.message); return; }
@@ -839,7 +866,7 @@
       ro.staff.forEach((p, k) => r.free[k].forEach((isFree, d) => { if (isFree) { p.codes[d] = r.codes[k][d]; p.meta[d] = 'a'; n++; } }));
       const found = runCheck(type);
       const hard = found.filter(f => f.level === '위반').length;
-      log(type, '자동 편성 ' + sec + '초 (' + n + '칸, 위반 ' + hard + '건)');
+      log(type, '자동 편성 ' + sec + '초 (원티드 고정 ' + pinned + '칸 + 자동 ' + n + '칸, 위반 ' + hard + '건)');
       markDirty(type); render();
       resultDialog(type, found, { sec, cells: n, penalty: r.penalty, iterations: r.iterations });
     };
