@@ -1808,7 +1808,7 @@
       if (b.dataset.b === 'read') {
         // Friday가 사진을 읽어 붙여넣기 미리 보기로 (넣는 건 사람이 누름)
         el.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
-        busy('Friday가 사진을 분석하고 있습니다…', what1 + ' ' + photos.length + '장 · 한 칸씩 확인하며 읽는 중', { key: 'roster', sec: 70 });
+        busy('Friday가 사진을 분석하고 있습니다…', what1 + ' ' + photos.length + '장 · Claude에 맡기는 중', { key: 'photo-roster', sec: 240 });
         try {
           const r = await readPhoto('roster', photos.map(p => p.b64));
           if (!r) { $('#photoErr').textContent = '사진 자동 읽기가 아직 설정되지 않았습니다. [메일로 보내기]를 눌러 주세요.'; el.querySelectorAll('button,input').forEach(z => { z.disabled = false; }); return; }
@@ -2701,7 +2701,7 @@
         for (const [k, subj, label, todo] of jobs) {
           const list = photos[k];
           // 먼저 Claude가 사진을 읽음. 서버에 설정이 없으면 예전처럼 관리자 메일로 보냄.
-          busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · 한 칸씩 확인하며 읽는 중', k === 'prev' ? { key: 'roster', sec: 70 } : { key: 'staff', sec: 50 });
+          busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · Claude에 맡기는 중', k === 'prev' ? { key: 'photo-roster', sec: 240 } : { key: 'photo-staff', sec: 180 });
           const r = await readPhoto(k === 'prev' ? 'roster' : 'staff', list.map(p => p.b64));
           if (r) {
             got[k] = r.text; if (r.usage) cost.push(r.usage);
@@ -2759,21 +2759,30 @@
   }
   async function readPhoto(kind, images) {
     images = await Promise.all(images.map(b => shrinkB64(b, READ_PX)));
-    // 근무표 사진은 1장씩, 그리고 사람을 앞·뒤 절반으로 나눠 동시에 읽어 합침
-    //  (한 번에 읽으면 2분 반이 넘어 서버 시간 제한(150초)에 걸림)
-    // 사람을 나눠 읽으면(묶음별 요청) 줄을 다른 사람 것으로 잘못 붙이는 일이 생겨(2026-12-09) 끔. 사진 1장 = 요청 1개
-    const hasNames = false;
-    if (kind === 'roster' && (images.length > 1 || hasNames)) {
-      const jobs = [];
-      images.forEach(im => { if (hasNames) [1, 2, 3, 4].forEach(h => jobs.push([im, h])); else jobs.push([im, 0]); });
-      const rs = await Promise.allSettled(jobs.map(([im, h]) => readPhotoOnce(kind, [im], h)));
-      const ok = rs.filter(r => r.status === 'fulfilled').map(r => r.value);
-      if (!ok.length) throw rs[0].reason;
-      if (ok.some(d => d === null)) return null;
-      if (ok.length < rs.length) toast('일부(' + (rs.length - ok.length) + '/' + rs.length + ')를 읽지 못했습니다. 미리 보기에서 빠진 사람이 있으면 다시 읽어 주세요.');
-      return mergeRead(ok);
+    if (!store.sb) return readPhotoTry(kind, images);   // 시험 모드: 가짜 결과
+    // 사진은 Claude에 맡겨 두고(일괄 처리) 10초마다 끝났는지 물어봄 → 서버 150초 제한에 안 걸림, 값도 절반
+    //  (사람을 나눠 읽거나 생각을 줄이면 줄을 엉뚱한 사람에 붙임(2026-12-09) → 사진 1장 = 요청 1개, 생각 '보통' 그대로)
+    const sub = await readPhotoOnce(kind, images, { op: 'submit' });
+    if (!sub) return null;
+    if (!sub.batch) return sub;   // 서버가 아직 예전 버전이면 바로 결과가 옴
+    const t0 = Date.now(); let miss = 0;
+    for (;;) {
+      await new Promise(r => setTimeout(r, 10000));
+      let d;
+      try { d = await readPhotoTry(kind, [], { op: 'check', batch: sub.batch }); miss = 0; } catch (e) {
+        // 인터넷이 잠깐 끊기거나 서버가 바쁜 것은 다음 확인 때 다시
+        if (/서버에 닿지|compute resources|WORKER_LIMIT|546|503|overloaded|529|Failed to fetch/i.test(String(e && e.message)) && ++miss < 12) continue;
+        throw e;
+      }
+      if (d.pending) {
+        if (Date.now() - t0 > 60 * 60000) throw new Error('1시간이 지나도 끝나지 않았습니다. 잠시 뒤 [사진 읽기]를 다시 눌러 주세요.');
+        $('#overlaySub').textContent = 'Claude에 맡겨 두고 차례를 기다리는 중 · 보통 몇 분 걸립니다. 화면을 켜 둔 채 기다려 주세요.';
+        continue;
+      }
+      if (d.failed) toast('사진 ' + d.failed + '장을 읽지 못했습니다. 미리 보기에서 빠진 사람이 있으면 그 사진만 다시 읽어 주세요.');
+      if (d.texts.length > 1) { const m = mergeRead(d.texts.map(text => ({ text }))); m.usage = d.usage; return m; }
+      return { ok: true, text: d.texts[0], usage: d.usage };
     }
-    return readPhotoOnce(kind, images);
   }
   // 여러 장 결과 합치기: 같은 사람(RN/AN+이름)은 칸마다 읽힌 쪽(-·? 아닌 것)을 씀
   function mergeRead(list) {
@@ -2811,7 +2820,8 @@
   async function readPhotoTry(kind, images, half) {
     const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
     const body = { kind, images, month: monthKey(), days: monthDays().length, names };
-    if (half >= 1 && half <= 4) { body.part = half; body.parts = 4; }
+    if (half && typeof half === 'object') Object.assign(body, half);   // { op: 'submit' } / { op: 'check', batch }
+    if (body.op === 'check') { delete body.names; }
     if (!store.sb) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
     const { data, error } = await store.sb.functions.invoke('read-photo', { body });
     if (error && /Failed to send/i.test(String(error.message))) {
