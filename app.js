@@ -2764,7 +2764,7 @@
     const hasNames = TYPES.some(t => S.rosters[t] && S.rosters[t].staff.length > 1);
     if (kind === 'roster' && (images.length > 1 || hasNames)) {
       const jobs = [];
-      images.forEach(im => { if (hasNames) [1, 2].forEach(h => jobs.push([im, h])); else jobs.push([im, 0]); });
+      images.forEach(im => { if (hasNames) [1, 2, 3, 4].forEach(h => jobs.push([im, h])); else jobs.push([im, 0]); });
       const rs = await Promise.allSettled(jobs.map(([im, h]) => readPhotoOnce(kind, [im], h)));
       const ok = rs.filter(r => r.status === 'fulfilled').map(r => r.value);
       if (!ok.length) throw rs[0].reason;
@@ -2794,8 +2794,11 @@
   // 서버가 잠깐 바쁘거나 자원이 모자라 실패하면(Supabase "compute resources") 한 번 더 자동으로 시도
   async function readPhotoOnce(kind, images, half) {
     const busyErr = e => /compute resources|WORKER_LIMIT|546|503|overloaded|529/i.test(String(e && e.message));
+    const t0 = Date.now();
     try { return await readPhotoTry(kind, images, half); } catch (e) {
       if (!busyErr(e)) throw e;
+      // 150초 시간 제한으로 끊긴 것(오래 걸린 뒤 실패)은 다시 해도 똑같으니 바로 알림
+      if (Date.now() - t0 > 100000) throw new Error('사진 읽기가 서버 시간 제한(150초)을 넘었습니다. 사진을 RN·AN 따로, 표만 크게 나오게 찍어 다시 읽어 주세요.');
       toast('서버가 잠깐 바빠서 한 번 더 시도합니다…');
       await new Promise(r => setTimeout(r, 4000));
       try { return await readPhotoTry(kind, images, half); } catch (e2) {
@@ -2807,7 +2810,7 @@
   async function readPhotoTry(kind, images, half) {
     const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
     const body = { kind, images, month: monthKey(), days: monthDays().length, names };
-    if (half === 1 || half === 2) body.half = half;
+    if (half >= 1 && half <= 4) { body.part = half; body.parts = 4; }
     if (!store.sb) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
     const { data, error } = await store.sb.functions.invoke('read-photo', { body });
     if (error && /Failed to send/i.test(String(error.message))) {
