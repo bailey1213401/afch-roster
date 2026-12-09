@@ -1712,7 +1712,7 @@
       if (b.dataset.b === 'read') {
         // Friday가 사진을 읽어 붙여넣기 미리 보기로 (넣는 건 사람이 누름)
         el.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
-        busy('Friday가 사진을 분석하고 있습니다…', what1 + ' ' + photos.length + '장 · 표 구조·이름·근무 코드 인식 중 (30초~1분)');
+        busy('Friday가 사진을 분석하고 있습니다…', what1 + ' ' + photos.length + '장 · 한 칸씩 확인하며 읽는 중 (1~2분)');
         try {
           const r = await readPhoto('roster', photos.map(p => p.b64));
           if (!r) { $('#photoErr').textContent = '사진 자동 읽기가 아직 설정되지 않았습니다. [메일로 보내기]를 눌러 주세요.'; el.querySelectorAll('button,input').forEach(z => { z.disabled = false; }); return; }
@@ -2560,7 +2560,7 @@
         for (const [k, subj, label, todo] of jobs) {
           const list = photos[k];
           // 먼저 Claude가 사진을 읽음. 서버에 설정이 없으면 예전처럼 관리자 메일로 보냄.
-          busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · 표 구조·이름·근무 코드 인식 중 (30초~1분)');
+          busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · 한 칸씩 확인하며 읽는 중 (1~2분)');
           const r = await readPhoto(k === 'prev' ? 'roster' : 'staff', list.map(p => p.b64));
           if (r) {
             got[k] = r.text; if (r.usage) cost.push(r.usage);
