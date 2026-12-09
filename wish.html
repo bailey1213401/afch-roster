@@ -150,7 +150,30 @@
   .hrank button.cool b { color: #2e7d32; }
   #bdHeart { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 2px solid #f6dde7; }
   #bdHeart:empty { display: none; }
-  @media (prefers-reduced-motion: reduce) { .cal .d .fire, .cal .d.beat .seats i.f, .hsay, .hsay svg { animation: none; } }
+  /* 달력 움직임: ① 누르면 내 ♥ 톡 / 마지막 자리 두근 / 꽉 찬 날 흔들  ② 열릴 때 칸이 톡톡  ③ 해피너스가 고른 날로 통통 */
+  .rk .cal { position: relative; }
+  .cal .seats i { display: inline-block; }
+  .cal .d.pop .seats i.me { animation: hFill .5s cubic-bezier(.3,1.8,.5,1); }
+  @keyframes hFill { 0% { transform: scale(.3); } 60% { transform: scale(1.9); } 100% { transform: none; } }
+  .cal .d.last:not(.sel) .seats i.e { color: var(--accent); opacity: .55; animation: hLast 1.3s ease-in-out infinite; }
+  @keyframes hLast { 0%,60%,100% { transform: none; } 15% { transform: scale(1.45); } 30% { transform: scale(1.1); } 45% { transform: scale(1.35); } }
+  .cal .d.shake { animation: hShake .45s; }
+  @keyframes hShake { 20% { transform: translateX(-4px) rotate(-2deg); } 40% { transform: translateX(4px) rotate(2deg); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+  .cal .spark { position: absolute; pointer-events: none; font-size: 11px; color: var(--accent); z-index: 5; animation: hSpark .7s ease-out forwards; }
+  @keyframes hSpark { from { opacity: 1; transform: translate(0,0) scale(.8); } to { opacity: 0; transform: translate(var(--dx),var(--dy)) scale(1.2); } }
+  .cal .cbub { position: absolute; z-index: 8; background: #3a2a31; color: #fff; font-size: 12px; padding: 5px 9px; border-radius: 10px; white-space: nowrap; pointer-events: none; transform: translate(-50%,-100%); animation: hBub 1.9s ease forwards; }
+  .cal .cbub::after { content: ""; position: absolute; left: 50%; bottom: -5px; margin-left: -5px; border: 5px solid transparent; border-bottom: 0; border-top-color: #3a2a31; }
+  @keyframes hBub { 0% { opacity: 0; margin-top: 6px; } 12% { opacity: 1; margin-top: 0; } 80% { opacity: 1; } 100% { opacity: 0; } }
+  .cal.intro .d[data-d] { opacity: 0; transform: scale(.6); animation: hPop .38s cubic-bezier(.3,1.6,.5,1) forwards; animation-delay: calc(var(--k) * 22ms); }
+  .cal.intro .seats i.f { opacity: 0; animation: hDrop .45s cubic-bezier(.3,1.4,.5,1) forwards; animation-delay: calc(var(--k) * 22ms + 420ms + var(--j) * 70ms); }
+  @keyframes hPop { to { opacity: 1; transform: none; } }
+  @keyframes hDrop { 0% { opacity: 0; transform: translateY(-22px) scale(.6); } 70% { opacity: 1; transform: translateY(2px) scale(1.25); } 100% { opacity: 1; transform: none; } }
+  .cal .hfly { position: absolute; left: 0; top: 0; width: 38px; height: 38px; z-index: 6; pointer-events: none; filter: drop-shadow(0 2px 2px rgba(194,51,106,.25)); }
+  .cal .hfly svg { width: 100%; height: 100%; display: block; }
+  .cal .hfly.oh svg { animation: hTilt .6s; }
+  .cal .hfly .sw { position: absolute; right: -12px; top: -12px; font-size: 14px; }
+  @keyframes hTilt { 30% { transform: rotate(-14deg); } 60% { transform: rotate(10deg); } }
+  @media (prefers-reduced-motion: reduce) { .cal .d .fire, .cal .d.beat .seats i.f, .hsay, .hsay svg, .cal .d.pop .seats i.me, .cal .d.last .seats i.e, .cal .d.shake, .cal .hfly svg, .cal .cbub { animation: none; } }
   .chips label { cursor: pointer; }
   .chips[data-f=code] label { padding: 5px 10px; font-size: 14px; }
   .ents { margin-top: 10px; }
@@ -206,7 +229,7 @@
 <div class="wrap">
   <div class="top">
     <img src="mascot.png" alt="" onerror="this.onerror=null;this.src='mascot.svg'">
-    <div><h1 id="title">원티드 신청</h1><div class="sub">국군수도병원 응급실 간호 근무표 <span id="wishVer" title="신청 화면 버전. 새로 올린 뒤 숫자가 바뀌었는지 보세요." style="font-size:11px;color:#b08a98;background:#fdf0f5;border-radius:8px;padding:0 6px;white-space:nowrap">신청 12.10-5</span></div></div>
+    <div><h1 id="title">원티드 신청</h1><div class="sub">국군수도병원 응급실 간호 근무표 <span id="wishVer" title="신청 화면 버전. 새로 올린 뒤 숫자가 바뀌었는지 보세요." style="font-size:11px;color:#b08a98;background:#fdf0f5;border-radius:8px;padding:0 6px;white-space:nowrap">신청 12.10-8</span></div></div>
   </div>
 
   <div id="install" class="dl hidden" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
@@ -574,21 +597,79 @@
     for (let d = 1; d <= nDays; d++) {
       const w = (lead + d - 1) % 7, ms = mine[d] || [], ov = othersOff(d).length;
       const c = cap ? cap[d - 1] : null, n = ov + (myOff.has(d) ? 1 : 0);
-      h += '<div class="d' + (w === 0 ? ' sun' : w === 6 ? ' sat' : '') + (SEL[r].has(d) ? ' sel' : '') + (ms.length ? ' has' : '') + (c != null ? seatCls(n, c) : '') + (BEAT[r] && BEAT[r].has(d) ? ' beat' : '') + '" data-d="' + d + '"><b>' + d + '</b>' +
+      const me = SEL[r].has(d) && !myOff.has(d) && c != null && n < c;
+      h += '<div class="d' + (w === 0 ? ' sun' : w === 6 ? ' sat' : '') + (SEL[r].has(d) ? ' sel' : '') + (ms.length ? ' has' : '') + (c != null ? seatCls(n, c) : '') + (c != null && c - n === 1 ? ' last' : '') + (BEAT[r] && BEAT[r].has(d) ? ' beat' : '') + '" data-d="' + d + '" style="--k:' + d + '"><b>' + d + '</b>' +
         ms.slice(0, c != null ? 1 : 2).map(e => '<span class="mk r' + e.r + '">' + (e.kind === '금지' ? '✕' : '') + esc(SHORT[e.code] || e.code) + '</span>').join('') +
-        (c != null ? seatHtml(n, c) : ov ? '<span class="ov" title="이미 휴무·휴가 희망 ' + ov + '명">휴' + ov + '</span>' : '') + '</div>';
+        (c != null ? seatHtml(n, c, me) : ov ? '<span class="ov" title="이미 휴무·휴가 희망 ' + ov + '명">휴' + ov + '</span>' : '') + '</div>';
     }
     BEAT[r] = null;
-    card(r).querySelector('.cal').innerHTML = h;
+    const calEl = card(r).querySelector('.cal');
+    calEl.innerHTML = h;
+    // ② 하루에 한 번, 이 폰에서 처음 볼 때: 칸이 1일부터 톡톡 + 다른 사람 ♥가 떨어짐
+    calEl.classList.toggle('intro', !!(cap && introOn()));
     const n = SEL[r].size;
     card(r).querySelector('.seltxt').innerHTML = n ? '고른 날: <b>' + daysText(Array.from(SEL[r])) + '</b> (' + n + '일) <a href="#" data-clear="' + r + '">지우기</a>'
       : cap ? '칸 아래 <b style="color:var(--accent)">♥</b> = 그날 이미 휴무·휴가 희망 낸 ' + st + ' · ♡ = 남은 쉴 자리 (대략)'
       : SEATS && !st ? '이름을 고르면 날짜마다 남은 쉴 자리(♥)가 보입니다.'
       : '<span style="color:#b26a00">휴N</span> = 같은 직군에서 그날 이미 휴무·휴가 희망을 낸 사람 수';
-    // 마지막으로 누른 날: 간호 알이 그날 자리를 알려 줌
-    const t = TAP[r];
-    card(r).querySelector('.hbox').innerHTML = cap && t && SEL[r].has(t) ? sayHtml(t, cap[t - 1], othersOff(t), true) : '';
+    // 마지막으로 누른 날: 해피너스가 그날로 뛰어가 앉고, 아래 말풍선이 그날 자리를 알려 줌
+    const t = TAP[r], on = cap && t && SEL[r].has(t);
+    card(r).querySelector('.hbox').innerHTML = on ? sayHtml(t, cap[t - 1], othersOff(t), true, true)
+      : cap ? '<div class="hsay"><svg viewBox="0 0 120 120" aria-hidden="true">' + EGG + MOUTH.ok + '</svg><div class="bub">해피너스가 기다리고 있어요. 날짜를 골라 주세요.</div></div>' : '';
     hint(r);
+    if (cap) calFx(r, calEl, on ? t : 0, on ? othersOff(t).length >= cap[t - 1] : false);
+  }
+  // ---------- 달력 움직임 (폰 설정 '움직임 줄이기'면 움직이지 않고 자리만 바뀜) ----------
+  const still = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const INTRO_KEY = 'afch-wish:intro', today = new Date().toDateString();
+  let introUntil = 0;
+  function introOn() {
+    if (still()) return false;
+    if (!introUntil) {
+      let seen = ''; try { seen = localStorage.getItem(INTRO_KEY) || ''; } catch (e) { /* 무시 */ }
+      if (seen === today) { introUntil = -1; return false; }
+      introUntil = Date.now() + 150;   // 1·2순위 달력이 같이 그려지는 동안만
+      try { localStorage.setItem(INTRO_KEY, today); } catch (e) { /* 무시 */ }
+    }
+    return Date.now() < introUntil;
+  }
+  const TAPFX = {}, EGGAT = {};
+  function calFx(r, cal, d, full) {
+    const fx = TAPFX[r]; TAPFX[r] = null;
+    const cell = d ? cal.querySelector('.d[data-d="' + d + '"]') : null;
+    // 해피너스: 고른 날이 없으면 아래 말풍선 자리(기다리는 중)
+    const home = () => { const s = card(r).querySelector('.hbox svg'); if (!s) return null; const a = s.getBoundingClientRect(), b = cal.getBoundingClientRect(); return { x: a.left - b.left + 7, y: a.top - b.top + 7 }; };
+    if (!cell) { EGGAT[r] = home(); return; }
+    const p = { x: cell.offsetLeft + cell.offsetWidth - 28, y: cell.offsetTop - 22 };
+    const eg = document.createElement('div');
+    eg.className = 'hfly' + (full ? ' oh' : '');
+    eg.innerHTML = '<svg viewBox="0 0 120 120" aria-hidden="true">' + EGG + (full ? MOUTH.oh : MOUTH.ok) + '</svg>' + (full ? '<span class="sw">💦</span>' : '');
+    eg.style.transform = 'translate(' + p.x + 'px,' + p.y + 'px)';
+    cal.appendChild(eg);
+    const from = EGGAT[r]; EGGAT[r] = p;
+    if (!still() && from && (from.x !== p.x || from.y !== p.y) && eg.animate) {
+      const lift = Math.min(70, 26 + Math.hypot(p.x - from.x, p.y - from.y) * .25), K = [];
+      for (let i = 0; i <= 10; i++) { const k = i / 10; K.push({ transform: 'translate(' + (from.x + (p.x - from.x) * k) + 'px,' + (from.y + (p.y - from.y) * k - lift * 4 * k * (1 - k)) + 'px)' + (i === 10 ? ' scale(1.15,.85)' : '') }); }
+      K.push({ transform: 'translate(' + p.x + 'px,' + p.y + 'px)' });
+      eg.animate(K, { duration: 520, easing: 'ease-in-out' });
+    }
+    if (!fx || fx.d !== d) return;
+    if (fx.full) {   // 꽉 찬 날: 흔들 + 말풍선 (신청은 그대로 됨)
+      cell.classList.add('shake');
+      const b = document.createElement('div'); b.className = 'cbub'; b.textContent = '꽉 찼어요 · 그래도 신청은 돼요';
+      b.style.left = Math.max(70, Math.min(cal.offsetWidth - 70, cell.offsetLeft + cell.offsetWidth / 2)) + 'px'; b.style.top = (cell.offsetTop - 4) + 'px';
+      cal.appendChild(b); setTimeout(() => b.remove(), 1950);
+    } else {         // 내 ♥ 톡 + 작은 하트 퐁퐁
+      cell.classList.add('pop');
+      if (still()) return;
+      for (let i = 0; i < 6; i++) {
+        const s = document.createElement('span'); s.className = 'spark'; s.textContent = '♥';
+        const a = Math.PI * 2 * i / 6 + Math.random() * .5;
+        s.style.left = (cell.offsetLeft + cell.offsetWidth / 2 - 5) + 'px'; s.style.top = (cell.offsetTop + cell.offsetHeight - 14) + 'px';
+        s.style.setProperty('--dx', Math.cos(a) * 26 + 'px'); s.style.setProperty('--dy', Math.sin(a) * 22 - 12 + 'px');
+        cal.appendChild(s); setTimeout(() => s.remove(), 750);
+      }
+    }
   }
   function drawEnts(r) {
     card(r).querySelector('.ents').innerHTML = ENTRIES.filter(e => e.r === r).map(e =>
@@ -612,6 +693,7 @@
     TAP[r] = d;
     drag = { r, from: d, on: !SEL[r].has(d), base: new Set(SEL[r]) };
     SEL[r] = new Set(drag.base); if (drag.on) SEL[r].add(d); else SEL[r].delete(d);
+    if (drag.on) { const st = seatType(), cp = st ? SEATS[st] : null; if (cp) TAPFX[r] = { d, full: othersOff(d).length + (myOffDays().has(d) ? 1 : 0) >= cp[d - 1] }; }
     drawCal(r);
   });
   window.addEventListener('pointermove', e => {
@@ -721,14 +803,15 @@
   }
   const seatCls = (n, c) => n > c ? ' over' : n === c && c > 0 ? ' full' : '';
   const maxHearts = () => (window.matchMedia && matchMedia('(min-width: 700px)').matches ? 8 : 5);
-  function seatHtml(n, c) {
+  // me: 지금 고른 날 → 내 자리 ♥ 하나를 미리 채워 보여 줌
+  function seatHtml(n, c, me) {
     const fire = n > c ? '<span class="fire">🔥</span>' : '';
-    if (c > maxHearts()) return fire + '<span class="seats sx" title="쉴 자리 ' + c + '개 중 ' + n + '명">♥' + n + '/' + c + '</span>';
-    return fire + '<span class="seats" title="쉴 자리 ' + c + '개 중 ' + n + '명">' + Array.from({ length: c }, (_, i) => '<i class="' + (i < n ? 'f' : 'e') + '">' + (i < n ? '♥' : '♡') + '</i>').join('') +
+    if (c > maxHearts()) return fire + '<span class="seats sx" title="쉴 자리 ' + c + '개 중 ' + n + '명">♥' + (n + (me && n < c ? 1 : 0)) + '/' + c + '</span>';
+    return fire + '<span class="seats" title="쉴 자리 ' + c + '개 중 ' + n + '명">' + Array.from({ length: c }, (_, i) => i < n ? '<i class="f" style="--j:' + i + '">♥</i>' : me && i === n ? '<i class="f me">♥</i>' : '<i class="e">♡</i>').join('') +
       (n > c ? '<i class="x">+' + (n - c) + '</i>' : '') + '</span>';
   }
   /** 간호 알 말풍선. list = 그날 휴무 희망 낸 사람들, forMe = 신청서(내가 내면 어떻게 되는지) */
-  function sayHtml(d, c, list, forMe) {
+  function sayHtml(d, c, list, forMe, noEgg) {   // noEgg: 해피너스가 달력 위에 가 있을 때
     const n = list.length, w = new Date(Y, M - 1, d).getDay();
     const full = forMe ? n >= c : n > c;
     const face = full ? 'oh' : (forMe ? n + 1 === c : n === c) ? 'hmm' : 'ok';
@@ -738,7 +821,7 @@
         : n + 1 === c ? '내가 내면 딱 꽉 차요 🙂'
         : '이미 꽉 찼어요 (' + n + '/' + c + '). 겹치면 모두 들어주기 어려울 수 있어요. 옮길 수 있으면 옆 날짜도 봐 주세요 🙏')
       : (n === 0 ? '아직 아무도 안 낸 날이에요 🌿' : n < c ? '쉴 자리가 ' + (c - n) + '개 남았어요 😊' : n === c ? '딱 꽉 찼어요 😮' : (n - c) + '명 넘쳤어요! 🔥');
-    return '<div class="hsay"><svg viewBox="0 0 120 120" aria-hidden="true">' + EGG + MOUTH[face] + '</svg><div class="bub' + (full ? ' warn' : '') + '">' +
+    return '<div class="hsay">' + (noEgg ? '' : '<svg viewBox="0 0 120 120" aria-hidden="true">' + EGG + MOUTH[face] + '</svg>') + '<div class="bub' + (full ? ' warn' : '') + '">' +
       '<div class="big">' + M + '월 ' + d + '일 (' + WD[w] + ')</div><div>쉴 자리 ' + c + '개 중 <b>' + n + '명</b>' + (forMe ? ' (나 빼고)' : '') + '</div>' +
       '<div class="gauge"><u style="width:' + (c ? Math.min(100, n / c * 100) : 100) + '%;' + (n > c ? 'background:#c62828' : '') + '"></u></div>' +
       '<div>' + msg + '</div>' + (n ? '<div class="who">' + esc(whoText(list)) + '</div>' : '') + '</div></div>';
