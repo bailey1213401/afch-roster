@@ -15,7 +15,9 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.09-3';
+  const APP_VER = '12.09-5';
+  // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
+  const PREP_PASTE = false;
   (function showVer() {
     const badge = $('#appTitle') && $('#appTitle').nextElementSibling;
     if (!badge || $('#verTag')) return;
@@ -523,7 +525,7 @@
         '<li><b>사진 올리기</b>: ① <b>[명단 사진 올리기]</b>, ③ <b>[RN 사진 올리기]·[AN 사진 올리기]</b>로 올리면 Friday가 읽어 미리 보기를 띄웁니다. 확인 후 넣습니다. (테스트 창에서 넣은 것은 실제 근무표에 저장되지 않습니다)</li>' +
         '<li><b>① 명단·grade</b>: 전입자 추가, grade 변경, 삭제. "말로 입력" 칸에 "박서준 10~14일 교육"처럼 적으면 기간이 들어갑니다.</li>' +
         '<li><b>② 원티드 받기</b> → [원티드 링크 만들기 · 명단 공개]: 신청 페이지 이름 목록이 올라가고 단톡방 문구가 복사됩니다.</li>' +
-        '<li><b>③ 이번 달 최종본</b>: 사진 또는 [붙여넣기]로 RN·AN을 넣습니다. 마지막 5일이 다음 달 "전월 말"이 됩니다.</li>' +
+        '<li><b>③ 이번 달 최종본</b>: [RN/AN 사진 올리기]로 RN·AN을 넣습니다. 마지막 5일이 다음 달 "전월 말"이 됩니다.</li>' +
         '<li>다 되면 [다음 달 근무표 시작]으로 넘어갑니다. 준비 담당자로 지정된 사람과 관리자만 고칠 수 있습니다.</li></ol>') +
       sec('Friday (AI 비서)',
         '<ul><li><b>💬 Friday에게 말하기</b> (RN/AN 근무표 탭): "15일 N이 한 명 부족해", "김지현 20일 휴로", "이재영 일직 한 번만"처럼 말하면 바꿀 칸을 분홍 테두리로 보여 줍니다. [이대로 넣기]를 눌러야 들어갑니다. 편성 방식 자체를 바꾸는 요청은 관리자에게 피드백으로 보냅니다.</li>' +
@@ -1793,8 +1795,14 @@
     el.innerHTML = '<div class="box" style="text-align:left;width:min(480px,94vw)">' +
       '<h2 style="margin:0 0 6px;font-size:16px">' + what1 + ' 사진으로 입력</h2>' +
       '<p class="note" style="margin:0 0 10px">' + (isStaff ? '다음 달 명단(이름·grade·전입·전출·파견)을 찍어 올리면 <b>관리자 메일</b>로 바로 갑니다.'
-        : '고친 근무표를 찍어 올리고 <b>[사진 읽기]</b>를 누르면 Friday가 칸을 읽어 <b>바뀌는 칸을 분홍 테두리</b>로 보여 줍니다. 확인한 뒤 넣으세요. RN·AN이 같이 찍혀 있으면 차례로 보여 줍니다. (한 번 약 50~100원)') +
-      ' <b>폰을 가로로</b> 놓고 표가 화면에 꽉 차게, 반듯하게 찍어 주세요. RN·AN 표는 따로 1장씩 찍으면 더 잘 읽힙니다. 화면 캡처보다 원본 사진이 좋습니다. (최대 ' + PHOTO_MAX + '장)</p>' +
+        : '고친 근무표를 찍어 올리고 <b>[사진 읽기]</b>를 누르면 Friday가 칸을 읽어 <b>바뀌는 칸을 분홍 테두리</b>로 보여 줍니다. 확인한 뒤 넣으세요. RN·AN이 같이 찍혀 있으면 차례로 보여 줍니다. (보통 몇 분, 한 장 약 150~400원)') +
+      ' (최대 ' + PHOTO_MAX + '장)</p>' +
+      '<div style="margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#fff6e0;border:1px solid #f0d48a;font-size:13px;line-height:1.55">' +
+      '<b>📸 빠르고 정확하게 읽히는 사진</b><br>' +
+      '① <b>고화질</b>로 찍기 (화면 캡처·메신저로 받은 사진보다 원본 사진)<br>' +
+      '② <b>근무표 부분만 잘라서</b> 올리기 — 흰 바탕·책상·서명란·메모처럼 의미 없는 부분은 빼 주세요<br>' +
+      '③ 폰을 <b>가로로</b>, 위에서 <b>반듯하게</b> · RN·AN 표는 <b>따로 1장씩</b><br>' +
+      '<span class="note">표가 작게 찍히면 Friday가 오래 고민해 늦어지고 비용도 늘어납니다 (흐린 사진은 한 장 최대 약 950원).</span></div>' +
       '<input id="photoFile" type="file" accept="image/*" multiple style="width:100%">' +
       '<div id="photoThumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"></div>' +
       '<label style="display:block;margin-bottom:4px"><b>하고 싶은 말</b> <span class="note">(선택)</span></label>' +
@@ -2560,11 +2568,11 @@
 
     // ③ 이번 달 최종본
     h += card(st.prev) + '<h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
-      '<p class="note">아래 [RN 사진 올리기]·[AN 사진 올리기]로 최종본 사진을 올리면 Friday가 읽어 바뀌는 칸을 미리 보여 줍니다. 확인 후 넣으세요. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
+      '<p class="note">아래 [RN 사진 올리기]·[AN 사진 올리기]로 최종본 사진을 올리면 Friday가 읽어 바뀌는 칸을 미리 보여 줍니다. 확인 후 넣으세요.' + (PREP_PASTE ? ' 엑셀에서 복사해 붙여 넣어도 됩니다.' : '') + ' 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
       (can && !st.prev ? '<div class="bar"><button class="primary step" data-act="prepCurrent">✓ 지금 RN·AN 표가 최종본 (사진 없이)</button><span class="note">RN·AN 근무표 탭을 이미 최신으로 고쳐 두었으면 이것만 누르면 됩니다 (크레딧 안 씀).</span></div>' : '') +
       TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">' + (x.current ? '지금 표 사용 ✓' : '넣음 ✓') + '</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
-      (st.prev ? '<details style="margin-top:6px"><summary class="note" style="cursor:pointer">다시 넣기 (사진·붙여넣기)</summary>' : '') +
-      '<div class="bar">' + (can ? TYPES.map(t => '<button data-act="photo" data-type="' + t + '">' + t + ' 사진 올리기</button><button data-act="prepPaste" data-type="' + t + '">' + t + ' 붙여넣기</button>').join('') : '') +
+      (st.prev ? '<details style="margin-top:6px"><summary class="note" style="cursor:pointer">다시 넣기 (사진' + (PREP_PASTE ? '·붙여넣기' : '') + ')</summary>' : '') +
+      '<div class="bar">' + (can ? TYPES.map(t => '<button data-act="photo" data-type="' + t + '">' + t + ' 사진 올리기</button>' + (PREP_PASTE ? '<button data-act="prepPaste" data-type="' + t + '">' + t + ' 붙여넣기</button>' : '')).join('') : '') +
       '<span class="sp"></span>' + stepBtn('prev') + '</div>' + (st.prev ? '</details>' : '') + '</div>';
 
     // ④ 시작
