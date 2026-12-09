@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-4';
+  const APP_VER = '12.10-5';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -128,6 +128,10 @@
           const { data, error } = await sb.from('roster_kv').select('key,value').like('key', 'wishbak:%').order('key', { ascending: false }).limit(10);
           if (error) throw error; return (data || []).map(r => ({ key: r.key, v: r.value || {} }));
         },
+        async getNames(month) {
+          const { data, error } = await sb.from('roster_wish_names').select('names').eq('month', month).maybeSingle();
+          if (error) throw error; return data ? data.names : null;
+        },
         async publishNames(month, names, by) {
           const { error } = await sb.from('roster_wish_names').upsert({ month, names, updated_at: new Date().toISOString(), updated_by: by });
           if (error) throw error;
@@ -225,6 +229,7 @@
         }
         return out.sort((a, b) => (a.key < b.key ? 1 : -1)).slice(0, 10);
       },
+      async getNames(month) { return get('names:' + month) || null; },
       async publishNames(month, names) { put('names:' + month, names); },
       async getDeadline(month) { return get('names:' + month) ? { published: true, deadline: localStorage.getItem(P + 'wishdl:' + month) || null } : { published: false, deadline: null }; },
       async setDeadline(month, iso) {
@@ -2928,6 +2933,21 @@
   // 원티드 신청 화면의 ♥ 자리: 그날 쉴 수 있는 사람 수(대략)
   // = 그 직군 인원(실습 빼고) − 필요 인원(낮+초+밤) − 밤번 다음 날 쉬는 사람(밤 인원). 휴일 = 토·일·[설정]의 공휴일·양력 고정 공휴일
   const FIXED_HOL = ['01-01', '03-01', '05-05', '06-06', '08-15', '10-03', '10-09', '12-25'];
+  // 이미 공개한 달인데 ♥ 쉴 자리 정보가 없으면(하트 기능 전에 링크를 만든 달) 채워 넣음. 명단·마감은 그대로
+  async function seatBackfill() {
+    if (!canPrep()) return;
+    const jobs = [[monthKey(), TYPES.reduce((a, t) => a.concat((S.rosters[t] ? S.rosters[t].staff : []).map(p => ({ type: t, group: p.group, name: p.name }))), [])]];
+    if (S.prep && S.prep.month === nextMk() && Array.isArray(S.prep.staff)) jobs.push([nextMk(), S.prep.staff]);
+    for (const [mk, staff] of jobs) {
+      if (!staff.some(p => p.name)) continue;
+      let names = null; try { names = await store.getNames(mk); } catch (e) { continue; }
+      if (!Array.isArray(names) || !names.some(x => x && x.name) || names.some(x => x && !x.name && x.seats)) continue;
+      try {
+        await store.publishNames(mk, names.concat([{ seats: wishSeats(mk, staff), at: new Date().toISOString() }]), S.user);
+        log('wishes', mkLabel(mk) + ' 신청 화면 ♥ 쉴 자리 정보 채움');
+      } catch (e) { /* 다음에 다시 */ }
+    }
+  }
   function wishSeats(mk, staff) {
     const y = +mk.slice(0, 4), m = +mk.slice(5), n = new Date(y, m, 0).getDate(), need = S.config.need || {};
     const hol = new Set((S.config.holidays || []).map(h => String(h.date).trim()).filter(s => s.indexOf(mk) === 0).map(s => +s.slice(8)));
@@ -4541,6 +4561,7 @@
       if (!document.body.dataset.testBar) { document.body.dataset.testBar = '1'; testBar(); }
     }
     await loadAll();
+    if (!store.test) setTimeout(() => { seatBackfill().catch(() => {}); }, 2000);
     if (canPrep() && !isAdmin()) { S.tab = 'todo'; render(); }   // 간호 준비 담당자는 [⭐ 할 일]부터
     try { presStart(); } catch (e) { /* 같이 보기는 없어도 됨 */ }
     let seen = '1';
