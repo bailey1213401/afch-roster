@@ -370,8 +370,38 @@
     box.insertAdjacentHTML('afterbegin', '<div class="bm-wrap"><img class="bm-img" src="mascot.png" alt="" onerror="this.onerror=null;this.src=\'mascot.svg\'"></div><div class="bm-shadow"></div>');
     box.insertAdjacentHTML('beforeend', '<div class="bm-dots" style="margin-top:10px"><span></span><span></span><span></span></div>');
   })();
-  function busy(text, sub) { $('#overlayText').textContent = text; $('#overlaySub').textContent = sub || ''; $('#overlay').classList.remove('hidden'); }
-  function idle() { $('#overlay').classList.add('hidden'); }
+  // 작업 중(사진 분석·자동 편성 등): 걸린 시간을 숫자로 보여 주고, 폰 화면이 꺼지지 않게 함 (화면이 꺼지면 폰이 작업을 멈춤)
+  let busyT0 = 0, busyTimer = null, wakeLock = null;
+  async function keepAwake(on) {
+    try {
+      if (on && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+        const w = await navigator.wakeLock.request('screen');
+        if (!busyTimer) { w.release(); return; }   // 그 사이 작업이 끝남
+        wakeLock = w; w.addEventListener('release', () => { if (wakeLock === w) wakeLock = null; });
+      } else if (!on && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+    } catch (e) { /* 지원 안 하는 브라우저·절전 모드: 그냥 둠 */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && busyTimer) keepAwake(true); });
+  function busy(text, sub) {
+    $('#overlayText').textContent = text; $('#overlaySub').textContent = sub || ''; $('#overlay').classList.remove('hidden');
+    if (busyTimer) return;
+    busyT0 = Date.now();
+    let el = $('#overlayTime');
+    if (!el) { el = document.createElement('div'); el.id = 'overlayTime'; el.style.cssText = 'font-size:20px;font-weight:700;margin-top:8px;font-variant-numeric:tabular-nums;color:var(--accent)'; $('#overlay .box').appendChild(el); }
+    const tick = () => {
+      const s = Math.floor((Date.now() - busyT0) / 1000);
+      el.innerHTML = s < 2 ? '' : '⏱ ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' 지남' +
+        '<div class="note" style="font-size:12px;font-weight:400;margin-top:2px">' + (wakeLock ? '화면이 꺼지지 않게 켜 두는 중입니다.' : '끝날 때까지 화면을 켜 두세요.') + '</div>';
+    };
+    tick(); busyTimer = setInterval(tick, 1000);
+    keepAwake(true);
+  }
+  function idle() {
+    $('#overlay').classList.add('hidden');
+    clearInterval(busyTimer); busyTimer = null;
+    const el = $('#overlayTime'); if (el) el.innerHTML = '';
+    keepAwake(false);
+  }
   function toast(msg) {
     const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
     setTimeout(() => t.remove(), 3500);
