@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-3';
+  const APP_VER = '12.10-4';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -818,7 +818,7 @@
   }
 
   // ---------------------------------------------------------------- 버튼
-  const EDIT_ACTS = ['staff', 'addWish', 'delWish', 'addRule', 'delRule', 'addHoliday', 'delHoliday', 'inboxAdd', 'inboxAll', 'todoWishIn', 'todoWishUndo', 'wishSend', 'wishUnsend', 'decLow', 'decUndo'];
+  const EDIT_ACTS = ['staff', 'addWish', 'delWish', 'addRule', 'delRule', 'addHoliday', 'delHoliday', 'inboxAdd', 'inboxAll', 'todoWishIn', 'todoWishUndo', 'wishSend', 'wishUnsend', 'decLow', 'decUndo', 'todoUndo'];
   async function onAction(act, el) {
     const type = el.dataset.type;
     if (EDIT_ACTS.indexOf(act) >= 0 && !editAsked) await beforeEdit();
@@ -3015,6 +3015,16 @@
       'button.td-big{font-size:21px;padding:15px 30px;border-radius:12px;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}button.td-big:hover{background:var(--accent-d)}' +
       'button.td-un{font-size:16px;padding:12px 15px;border-radius:10px}' +
       '.td-cel{margin-bottom:12px;padding:10px 14px;border-radius:10px;background:#e8f5e9;color:#2e7d32;font-size:18px;font-weight:700;animation:tdPop .35s}' +
+      '.td-st[data-act]{cursor:pointer}.td-st[data-act] .td-dot{position:relative}' +
+      '.td-st[data-act] .td-dot::after{content:"↩";position:absolute;right:-6px;bottom:-4px;font-size:11px;background:#fff;border:1px solid #f3c6d6;border-radius:50%;width:17px;height:17px;display:flex;align-items:center;justify-content:center;color:var(--accent-d)}' +
+      '.td-st.v .td-dot{outline:3px solid #2563eb;outline-offset:2px}' +
+      '.td-hint{font-size:12px;color:#9a8790;text-align:center;margin:-6px 0 10px}' +
+      '.td-past{border:2px solid #2563eb;border-radius:12px;padding:12px;background:#f6f9ff}.td-past h3{margin:0 0 4px;color:#1e40af;font-size:17px}' +
+      '.td-did{font-size:15px;margin:6px 0 10px;padding:8px 10px;background:#fff;border-radius:8px;border:1px solid #dbe4ff}' +
+      'button.td-undo{width:100%;font-size:17px;padding:12px;border-radius:10px;background:#fff;border:2px solid #c62828;color:#c62828;font-weight:700}' +
+      'button.td-home{width:100%;margin-top:10px;padding:12px;font-size:16px;border-radius:10px;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}' +
+      '.td-warn{font-size:13px;color:#7a4b00;background:#fff3cd;border-radius:8px;padding:6px 8px;margin-top:8px}' +
+      'button.td-test{background:#fffbeb;border:1.5px solid #f59e0b;color:#b45309;font-size:13px;padding:3px 10px;border-radius:20px}' +
       '.td-tools>h3{margin:4px 0 2px;font-size:16px;color:var(--accent-d)}.td-tools>.note{margin:0 0 8px}' +
       '@media(min-width:1000px){.td-two{display:grid;grid-template-columns:minmax(320px,400px) minmax(0,1fr);gap:20px;align-items:start}.td-main{position:sticky;top:8px}.td-stage{height:200px}}' +
       '@media(max-width:999px){.td-tools{margin-top:16px;border-top:2px dashed #f3c6d6;padding-top:12px}}' +
@@ -3049,16 +3059,23 @@
     const big = (act, label, attrs) => can ? '<button class="td-big" data-act="' + act + '"' + (attrs || '') + '>' + label + ' →</button>' : '';
     const undo = (act, label, attrs) => can ? '<button class="td-un" data-act="' + act + '"' + (attrs || '') + '>↩ ' + label + '</button>' : '';
     const C = T.ph === 'A' ? prepCards(P, can, can ? '' : ' disabled', nextMonthLabel()) : null;
+    // 끝난 단계(⭐↩)를 눌러 보는 중이면 V = 그 단계. 아래 [이 단계에서 할 수 있는 것]도 그 단계 것을 보여 줌
+    let V = S.todoView;
+    if (!(V >= 0 && V < T.i && T.ph !== 'none')) V = S.todoView = -1;
+    const I = V >= 0 ? V : T.i;
+    if (V >= 0) S.todoType = V === 5 ? 'RN' : V === 6 ? 'AN' : '';
     let say = '', btn = '', un = '', tools = '';
-    if (T.ph === 'none') {
+    if (T.ph !== 'A' && T.ph !== 'none' && I >= 0 && I <= 3) {
+      tools = '<p class="note">' + esc(tgt) + ' 근무표를 이미 시작해서 이 단계의 화면은 닫혀 있습니다. 명단·원티드는 [RN 근무표]·[AN 근무표]·[원티드] 탭에서 볼 수 있습니다.</p>';
+    } else if (T.ph === 'none') {
       say = tgt + ' 근무표 준비를 시작할 때 누르세요. 시작하면 이 화면이 한 단계씩 안내해요.';
       btn = big('prepStart', tgt + ' 근무표 준비 시작');
       tools = '<p class="note">준비를 시작하면 여기에 그 단계에서 쓰는 기능이 나옵니다. 지금까지처럼 위쪽 탭을 써도 됩니다.</p>';
-    } else if (T.i === 0) {
+    } else if (I === 0) {
       say = tgt + ' 명단부터 볼게요. ' + pm + '월에 전출·전역한 사람은 빼 두었어요. 바뀐 사람만 옆에서 고치거나, [명단 사진 올리기]를 누르면 Friday가 읽어 드려요.';
       btn = big('prepStep', '명단 맞아요', ' data-k="staff" data-v="1"');
       tools = C.staff;
-    } else if (T.i === 1) {
+    } else if (I === 1) {
       if (!P.published) {
         say = '원티드를 모을 차례예요. 버튼을 누르면 신청 페이지에 명단이 올라가고 단톡방 문구가 복사돼요. 단톡방에 붙여 넣으세요.';
         btn = big('prepPublish', '원티드 링크 만들기');
@@ -3068,29 +3085,29 @@
       }
       un = undo('prepStep', '명단 완료 취소', ' data-k="staff" data-v="0"');
       tools = C.wish; setTimeout(loadPrepCount, 0);
-    } else if (T.i === 2) {
+    } else if (I === 2) {
       say = pm + '월 근무표 최종본을 확인할게요. 마지막 5일이 ' + tm + '월 편성에 쓰여요. RN·AN 탭을 이미 최신으로 고쳐 두셨으면 버튼만 누르세요. 바뀐 게 있으면 옆에서 RN·AN 사진을 올려 주세요.';
       btn = big('prepCurrent', pm + '월 근무표 맞아요');
       un = undo('todoWishOpen', '원티드 신청 다시 열기');
       tools = C.prev;
-    } else if (T.i === 3) {
+    } else if (I === 3) {
       say = '준비 끝! 누르면 ' + pm + '월 표는 보관하고 ' + tgt + ' 빈 근무표를 만들어요. 위쪽 달도 ' + tm + '월로 바뀌어요.';
       btn = big('todoStart', tgt + ' 근무표 시작');
       un = undo('prepStep', pm + '월 확인 취소', ' data-k="prev" data-v="0"');
       tools = C.start;
-    } else if (T.i === 4) {
+    } else if (I === 4) {
       const nHot = S.dec && S.dec.mk === monthKey() ? TYPES.reduce((a, t) => a + wishCheck(t).hot.length, 0) : 0;
       say = tgt + ' 근무표가 생겼어요. 받은 원티드는 옆에 정리해 뒀어요. ' + (nHot ? '빨간 날 ' + nHot + '일만 누가 쉴지 정하고 ' : '') +
         '버튼을 누르면 휴가·교육과 1·2순위가 RN·AN 근무표 칸에 들어가요(색 글씨).';
       btn = big('todoWishIn', '원티드를 RN·AN 근무표에 넣기');
       const U = undoInfo(); if (U && U.from) un = undo('prepUndoMonth', mkLabel(U.from) + ' 근무표로 되돌리기');
       tools = wishView();
-    } else if (T.i === 5) {
+    } else if (I === 5) {
       say = 'RN 근무를 자동으로 짤게요. 1분쯤 걸려요. 직접 넣은 칸(검정)과 원티드(색 글씨)는 그대로 둬요.';
       btn = big('generate', 'RN 자동 편성', ' data-type="RN"');
       if (P.after && P.after.wish && P.after.wish.at) un = undo('todoWishUndo', '근무표에 넣은 원티드 빼기');
       tools = rosterView('RN');
-    } else if (T.i === 6) {
+    } else if (I === 6) {
       say = 'RN 끝! 이번엔 AN이에요. 마음에 안 드는 RN 칸은 [RN 근무표] 탭에서 고치면 돼요.';
       btn = big('generate', 'AN 자동 편성', ' data-type="AN"');
       un = undo('clearAuto', 'RN 자동 편성 지우기', ' data-type="RN"');
@@ -3111,22 +3128,68 @@
     let path = '';
     names.forEach((n, k) => {
       if (k) path += '<div class="td-ln' + (k <= shown && T.i >= 0 ? ' d' : '') + '"></div>';
-      const cls = T.i < 0 ? '' : k < T.i ? ' d' : k === T.i ? ' n' : '';
-      path += '<div class="td-st' + cls + '"><div class="td-dot">' + (cls === ' d' ? '⭐' : k + 1) + '</div><small>' + n + '</small></div>';
+      const cls = T.i < 0 || T.ph === 'none' ? '' : k < T.i ? ' d' : k === T.i ? ' n' : '';
+      path += '<div class="td-st' + cls + (V === k ? ' v' : '') + '"' + (cls === ' d' ? ' data-act="todoView" data-k="' + k + '" title="눌러서 이 단계에서 한 일 보기·되돌리기"' : '') + '><div class="td-dot">' + (cls === ' d' ? '⭐' : k + 1) + '</div><small>' + n + '</small></div>';
     });
+    // 지금 할 일: 큰 버튼 하나 (↩는 끝난 단계 ⭐↩를 눌러서). 끝난 단계를 보는 중: 그 단계에서 한 일 + [↩ 그 일 되돌리기]
+    let main;
+    if (V >= 0) {
+      const X = todoPast(V), later = [];
+      for (let k = V + 1; k < T.i && k < 8; k++) later.push(names[k].replace('<br>', ' '));
+      const nowName = T.i >= 8 ? '완성' : (T.i + 1) + '. ' + names[T.i].replace('<br>', ' ');
+      main = '<div class="td-stage">' + todoScene(V, pm, tm) + '</div><div class="td-past"><h3>↩ ' + (V + 1) + '. ' + names[V].replace('<br>', ' ') + ' · 끝난 단계</h3>' +
+        '<div class="td-did">이 단계에서 한 일: <b>' + esc(X.did) + '</b></div>' +
+        (X.un && can ? '<button class="td-undo" data-act="todoUndo" data-k="' + V + '">↩ ' + esc(X.un.label) + '</button><div class="note" style="margin-top:6px">' + esc(X.effect) + '</div>' +
+          (later.length ? '<div class="td-warn">⚠ 뒤 단계(' + esc(later.join(', ')) + ')에서 한 일은 그대로 남아요. 지우면 이 단계부터 다시 하게 돼요.</div>' : '')
+          : '<div class="note">' + esc(X.none || '이 단계는 여기서 되돌릴 수 없어요.') + '</div>') +
+        '<button class="td-home" data-act="todoView" data-k="-1">지금 할 일(' + esc(nowName) + ')로 돌아가기 →</button></div>';
+    } else {
+      main = cel + '<div class="td-stage">' + todoScene(T.ph === 'none' ? 0 : T.i, pm, tm) + '</div>' +
+        '<div class="td-say">' + esc(say) + '</div><div class="td-btns">' + btn + '</div>' +
+        (T.i > 0 && T.ph !== 'none' ? '<p class="note" style="margin-top:8px">끝난 단계를 되돌리려면 위쪽 ⭐↩를 누르세요.</p>' : '');
+    }
+    const testBtn = !store.local && !TEST && can ? '<button class="td-test" data-act="testOpen" title="실제 데이터를 복사한 새 창에서 마음껏 눌러 봅니다. 실제 근무표에는 저장되지 않습니다.">🧪 테스트 모드</button>' : '';
     return prepCss() + todoCss() +
-      '<div class="td-card"><div class="td-top"><span>⭐ 할 일 · ' + esc(tgt) + ' 근무표 만들기</span><span>⭐ ' + Math.max(0, Math.min(T.i, 8)) + ' / 8</span></div>' +
+      '<div class="td-card"><div class="td-top"><span>⭐ 할 일 · ' + esc(tgt) + ' 근무표 만들기</span><span style="display:flex;gap:8px;align-items:center">' + testBtn + '<span>⭐ ' + Math.max(0, Math.min(T.i, 8)) + ' / 8</span></span></div>' +
       '<div class="td-path">' + path + '</div>' +
-      '<div class="td-two"><div class="td-main">' + cel +
-      '<div class="td-stage">' + todoScene(T.ph === 'none' ? 0 : T.i, pm, tm) + '</div>' +
-      '<div class="td-say">' + esc(say) + '</div>' +
-      '<div class="td-btns">' + btn + un + '</div>' +
+      (T.i > 0 && T.ph !== 'none' ? '<div class="td-hint">⭐↩ = 끝난 단계 · 누르면 그 단계에서 한 일을 보고 되돌릴 수 있어요</div>' : '') +
+      '<div class="td-two"><div class="td-main">' + main +
       (can ? '' : '<p class="note">관리자가 지정한 준비 담당자만 단계를 넘길 수 있습니다.</p>') +
       '</div><div class="td-tools"><h3>이 단계에서 할 수 있는 것</h3><p class="note">지금까지 쓰던 기능 그대로입니다. 여기서 고쳐도, 원래 탭에서 고쳐도 같은 곳에 저장됩니다.</p>' + tools + '</div></div></div>';
+  }
+  // 끝난 단계에서 한 일과, 그 일만 되돌리는 버튼 (un.act는 원래 쓰던 기능을 그대로 부름)
+  function todoPast(k) {
+    const T = todoState(), P = T.P, A = T.ph === 'A', st = (P && P.steps) || {}, af = (P && P.after) || {};
+    const tk = A ? P.month : monthKey(), tm = Number(tk.slice(5)), pm = tm === 1 ? 12 : tm - 1;
+    const when = x => x && x.at ? ' · ' + askWhen(x.at) + (x.by ? ' · ' + String(x.by).split('@')[0] : '') : '';
+    const started = '이미 ' + mkLabel(tk) + ' 근무표를 시작해서 여기서는 되돌릴 수 없어요. 고치려면 ④ 시작부터 되돌리세요.';
+    const autoN = t => S.rosters[t] ? S.rosters[t].staff.reduce((a, p) => a + (p.meta || []).filter(m => m === 'a').length, 0) : 0;
+    const hard = t => { if (!S.check[t]) runCheck(t); return (S.check[t] || []).filter(f => f.level === '위반').length; };
+    if (k === 0) return { did: '명단 확인 완료' + when(st.staff), un: A ? { act: 'prepStep', data: { k: 'staff', v: '0' }, label: '명단 완료 취소', ask: 1 } : null, effect: '명단을 다시 고칠 수 있게 돼요. 고친 명단은 그대로예요.', none: started };
+    if (k === 1) return { did: '원티드 신청 마감' + when(st.wish), un: A ? { act: 'todoWishOpen', label: '원티드 신청 다시 열기' } : null, effect: '신청 페이지가 다시 열려 더 받을 수 있어요. 받은 원티드는 그대로예요.', none: started };
+    if (k === 2) return { did: pm + '월 근무표 확인' + when(st.prev), un: A ? { act: 'prepStep', data: { k: 'prev', v: '0' }, label: pm + '월 확인 취소', ask: 1 } : null, effect: pm + '월 근무표를 다시 고칠 수 있게 돼요.', none: started };
+    if (k === 3) {
+      const U = undoInfo();
+      return { did: mkLabel(tk) + ' 근무표 시작 (' + pm + '월 보관)' + (U && U.at ? ' · ' + askWhen(U.at) : ''),
+        un: U && U.from ? { act: 'prepUndoMonth', label: mkLabel(U.from) + ' 근무표로 되돌리기' } : null,
+        effect: mkLabel(tk) + ' 근무표를 지우고 ' + pm + '월로 돌아가요. (시작한 뒤 14일 안에만 돼요)', none: '시작한 지 14일이 지나 여기서는 되돌릴 수 없어요. [버전 기록]에서 예전 버전을 볼 수 있어요.' };
+    }
+    if (k === 4) {
+      const W = af.wish || {};
+      return { did: '원티드 ' + (W.cells || []).length + '칸을 RN·AN 근무표에 넣음 · 미반영 ' + S.wishes.filter(w => w.miss).length + '건' + when(W),
+        un: { act: 'todoWishUndo', label: '근무표에 넣은 원티드 빼기' }, effect: '근무표의 원티드 칸(색 글씨)만 빠져요. 반영/미반영 결정은 그대로예요.' };
+    }
+    if (k === 5 || k === 6) {
+      const t = k === 5 ? 'RN' : 'AN';
+      return { did: t + ' 자동 편성 (파란 글씨 ' + autoN(t) + '칸) · 위반 ' + hard(t) + '개', un: { act: 'clearAuto', data: { type: t }, label: t + ' 자동 편성 지우기' },
+        effect: t + '의 파란 글씨만 지워요. 직접 넣은 칸과 원티드는 그대로예요. 지우기 직전 상태는 버전으로도 저장돼요.' };
+    }
+    return { did: '마무리' + when(af.fin), un: { act: 'todoUnfin', label: '마무리 취소', ask: 1 }, effect: '마무리 전으로 돌아가 다시 고칠 수 있어요.' };
   }
   async function todoAction(act, el) {
     const P = S.prep, now = new Date().toISOString();
     if (act === 'todoGo') { S.tab = el.dataset.to; closePicker(); render(); window.scrollTo(0, 0); return; }
+    if (act === 'todoView') { const k = Number(el.dataset.k); S.todoView = S.todoView === k ? -1 : k; S.todoCel = null; render(); window.scrollTo(0, 0); return; }
     if (!canPrep()) { toast('관리자가 지정한 준비 담당자만 할 수 있습니다.'); return; }
     if (!P) return;
     // 같은 단계 버튼이 두 번 돌지 않게 (빠르게 두 번 누름, 앞에서 기다리던 누름 등)
@@ -3157,6 +3220,15 @@
       await prepAction('prepNewMonth', el);
     } else if (act === 'todoWishIn') await wishSend(false);
     else if (act === 'todoWishUndo') await wishUnsend();
+    else if (act === 'todoUndo') {
+      const k = Number(el.dataset.k), X = todoPast(k), u = X.un; if (!u) return;
+      if (u.ask && !confirm('↩ ' + u.label + '\n\n' + X.effect)) return;
+      const fake = { dataset: Object.assign({}, u.data || {}) };
+      if (/^todo/.test(u.act)) await todoRun(u.act, fake, P, now);
+      else await onAction(u.act, fake);
+      if (todoState().i <= k) S.todoView = -1;
+      render();
+    }
     else if (act === 'todoFin' || act === 'todoUnfin') {
       const on = act === 'todoFin';
       P.after = Object.assign({}, P.after, { fin: on ? { by: S.user, at: now } : null });
