@@ -382,22 +382,45 @@
     } catch (e) { /* 지원 안 하는 브라우저·절전 모드: 그냥 둠 */ }
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && busyTimer) keepAwake(true); });
-  function busy(text, sub) {
+  // eta: { key, sec } 를 주면 "남은 시간"을 보여 줌. 걸린 시간을 이 기기에 기억해 다음부터 그 시간으로 예상
+  let busyEta = null;
+  const fmtS = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  function etaSave() {
+    if (!busyEta) return;
+    const s = Math.round((Date.now() - busyEta.t0) / 1000);
+    if (s >= 5) try { const k = 'afch-dur:' + busyEta.key, old = Number(localStorage.getItem(k)) || 0; localStorage.setItem(k, String(old ? Math.round(old * 0.5 + s * 0.5) : s)); } catch (e) { /* 무시 */ }
+    busyEta = null;
+  }
+  function busy(text, sub, eta) {
     $('#overlayText').textContent = text; $('#overlaySub').textContent = sub || ''; $('#overlay').classList.remove('hidden');
+    etaSave();   // 새 작업 문구가 뜨면 앞 작업의 예상 시간은 끝
+    if (eta) {
+      let saved = 0; try { saved = Number(localStorage.getItem('afch-dur:' + eta.key)) || 0; } catch (e) { /* 무시 */ }
+      busyEta = { key: eta.key, sec: saved || eta.sec, t0: Date.now() };
+    }
     if (busyTimer) return;
     busyT0 = Date.now();
     let el = $('#overlayTime');
     if (!el) { el = document.createElement('div'); el.id = 'overlayTime'; el.style.cssText = 'font-size:20px;font-weight:700;margin-top:8px;font-variant-numeric:tabular-nums;color:var(--accent)'; $('#overlay .box').appendChild(el); }
     const tick = () => {
       const s = Math.floor((Date.now() - busyT0) / 1000);
-      el.innerHTML = s < 2 ? '' : '⏱ ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' 지남' +
-        '<div class="note" style="font-size:12px;font-weight:400;margin-top:2px">' + (wakeLock ? '화면이 꺼지지 않게 켜 두는 중입니다.' : '끝날 때까지 화면을 켜 두세요.') + '</div>';
+      const keep = '<div class="note" style="font-size:12px;font-weight:400;margin-top:2px">' + (wakeLock ? '화면이 꺼지지 않게 켜 두는 중입니다.' : '끝날 때까지 화면을 켜 두세요.') + '</div>';
+      if (busyEta) {
+        const used = (Date.now() - busyEta.t0) / 1000, left = Math.ceil(busyEta.sec - used);
+        const pct = Math.min(100, used / busyEta.sec * 100);
+        el.innerHTML = (left > 0 ? '남은 시간 약 ' + fmtS(left) : '거의 끝났습니다… (+' + fmtS(-left) + ')') +
+          '<div style="width:220px;height:8px;background:var(--head);border-radius:4px;overflow:hidden;margin:6px auto 2px"><div style="height:100%;width:' + pct + '%;background:var(--accent)"></div></div>' +
+          '<div class="note" style="font-size:12px;font-weight:400">' + fmtS(Math.floor(used)) + ' 지남</div>' + keep;
+        return;
+      }
+      el.innerHTML = s < 2 ? '' : '⏱ ' + fmtS(s) + ' 지남' + keep;
     };
     tick(); busyTimer = setInterval(tick, 1000);
     keepAwake(true);
   }
   function idle() {
     $('#overlay').classList.add('hidden');
+    etaSave();
     clearInterval(busyTimer); busyTimer = null;
     const el = $('#overlayTime'); if (el) el.innerHTML = '';
     keepAwake(false);
@@ -1474,7 +1497,7 @@
       const last = log1.filter(m => m.who === 'ai').pop(), lastMe = log1.filter(m => m.who === 'me').pop();
       log1.push({ who: 'me', text }); $('#chatIn').value = ''; draw();
       $('#chatSend').disabled = true;
-      busy('Friday가 근무표를 분석하고 있습니다…', S.rosters[type].staff.length + '명 × ' + monthDays().length + '일 = ' + (S.rosters[type].staff.length * monthDays().length).toLocaleString() + '칸 확인 중 · 보통 10~20초');
+      busy('Friday가 근무표를 분석하고 있습니다…', S.rosters[type].staff.length + '명 × ' + monthDays().length + '일 = ' + (S.rosters[type].staff.length * monthDays().length).toLocaleString() + '칸 확인 중', { key: 'edit', sec: 20 });
       try {
         const ctx = chatContext(type);
         const body = { kind: 'edit', type, text, month: monthKey(), days: monthDays().length, table: ctx.table, rules: ctx.rules,
@@ -1785,7 +1808,7 @@
       if (b.dataset.b === 'read') {
         // Friday가 사진을 읽어 붙여넣기 미리 보기로 (넣는 건 사람이 누름)
         el.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
-        busy('Friday가 사진을 분석하고 있습니다…', what1 + ' ' + photos.length + '장 · 한 칸씩 확인하며 읽는 중 (1~2분)');
+        busy('Friday가 사진을 분석하고 있습니다…', what1 + ' ' + photos.length + '장 · 한 칸씩 확인하며 읽는 중', { key: 'roster', sec: 70 });
         try {
           const r = await readPhoto('roster', photos.map(p => p.b64));
           if (!r) { $('#photoErr').textContent = '사진 자동 읽기가 아직 설정되지 않았습니다. [메일로 보내기]를 눌러 주세요.'; el.querySelectorAll('button,input').forEach(z => { z.disabled = false; }); return; }
@@ -1980,7 +2003,7 @@
   async function wishTextRead() {
     const list = wishTexts();
     if (!list.length) { toast('3순위 글을 쓴 사람이 없습니다.'); return; }
-    busy('Friday가 3순위 글을 읽고 있습니다…', list.length + '명 · 보통 10~20초');
+    busy('Friday가 3순위 글을 읽고 있습니다…', list.length + '명', { key: 'wishtext', sec: 20 });
     let data;
     try {
       const body = { kind: 'wishtext', month: monthKey(), days: monthDays().length, text: list.map(x => x.name + '\t' + x.text).join('\n') };
@@ -2678,7 +2701,7 @@
         for (const [k, subj, label, todo] of jobs) {
           const list = photos[k];
           // 먼저 Claude가 사진을 읽음. 서버에 설정이 없으면 예전처럼 관리자 메일로 보냄.
-          busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · 한 칸씩 확인하며 읽는 중 (1~2분)');
+          busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · 한 칸씩 확인하며 읽는 중', k === 'prev' ? { key: 'roster', sec: 70 } : { key: 'staff', sec: 50 });
           const r = await readPhoto(k === 'prev' ? 'roster' : 'staff', list.map(p => p.b64));
           if (r) {
             got[k] = r.text; if (r.usage) cost.push(r.usage);
