@@ -852,6 +852,7 @@
   }
 
   const GEN_SEC = 60;   // 자동 편성 시간(초). 바꾸려면 이 숫자만 고치기
+  const GEN_RUNS = 4;   // 동시에 짜 볼 개수 (컴퓨터 코어 수에 맞춰 줄어듦)
   const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 
   async function generate(type, sec) {
@@ -860,8 +861,10 @@
     clearAuto(type);
     const pinned = pinWishes(type);
     const input = buildInput(type);
-    let w;
-    try { w = new Worker('worker.js'); } catch (e) { alert('이 브라우저에서는 자동 편성을 돌릴 수 없습니다: ' + e.message); return; }
+    // 같은 시간 동안 여러 개를 동시에 짜 보고, 규칙 위반이 가장 적은 것을 고름 (돌릴 때마다 결과가 크게 달라서)
+    const K = Math.max(1, Math.min(GEN_RUNS, (navigator.hardwareConcurrency || 2) - 1));
+    const ws = [];
+    try { for (let k = 0; k < K; k++) ws.push(new Worker('worker.js')); } catch (e) { if (!ws.length) { alert('이 브라우저에서는 자동 편성을 돌릴 수 없습니다: ' + e.message); return; } }
     const t0 = Date.now();
     busy(type + ' 자동 편성 중…');
     const tick = () => {
@@ -874,21 +877,38 @@
     };
     tick();
     const timer = setInterval(tick, 500);
-    w.onmessage = ev => {
-      clearInterval(timer); w.terminate(); idle();
-      const r = ev.data;
-      if (!r.ok) { alert('자동 편성 실패: ' + r.error); render(); return; }
-      const ro = S.rosters[type];
-      let n = 0;
-      ro.staff.forEach((p, k) => r.free[k].forEach((isFree, d) => { if (isFree) { p.codes[d] = r.codes[k][d]; p.meta[d] = 'a'; n++; } }));
+    const results = [];
+    let left = ws.length, lastErr = '';
+    const ro = S.rosters[type];
+    const apply = r => { let n = 0; ro.staff.forEach((p, k) => r.free[k].forEach((isFree, d) => { if (isFree) { p.codes[d] = r.codes[k][d]; p.meta[d] = 'a'; n++; } })); return n; };
+    const finish = () => {
+      clearInterval(timer); idle();
+      if (!results.length) { alert('자동 편성 실패: ' + lastErr); render(); return; }
+      // 결과마다 규칙 검사를 돌려 위반이 가장 적은 것 (같으면 점수가 낮은 것)
+      let best = null;
+      results.forEach(r => {
+        apply(r);
+        const hard = r.hard = runCheck(type).filter(f => f.level === '위반').length;
+        if (!best || hard < best.hard || (hard === best.hard && r.penalty < best.r.penalty)) best = { r, hard };
+      });
+      const n = apply(best.r);
       const found = runCheck(type);
       const hard = found.filter(f => f.level === '위반').length;
-      log(type, '자동 편성 ' + sec + '초 (원티드 고정 ' + pinned + '칸 + 자동 ' + n + '칸, 위반 ' + hard + '건)');
+      const tried = results.map(r => r.hard).join('·');
+      log(type, '자동 편성 ' + sec + '초 × ' + results.length + '개 (위반 ' + tried + ' 중 가장 적은 것) · 원티드 고정 ' + pinned + '칸 + 자동 ' + n + '칸, 위반 ' + hard + '건');
       markDirty(type); render();
-      resultDialog(type, found, { sec, cells: n, penalty: r.penalty, iterations: r.iterations });
+      resultDialog(type, found, { sec, cells: n, penalty: best.r.penalty, iterations: best.r.iterations, tried });
     };
-    w.onerror = ev => { clearInterval(timer); w.terminate(); idle(); alert('자동 편성 오류: ' + ev.message); render(); };
-    w.postMessage({ input, seconds: sec });
+    ws.forEach(w => {
+      const done = r => { w.terminate(); if (r) results.push(r); if (--left === 0) finish(); };
+      w.onmessage = ev => {
+        const r = ev.data;
+        if (!r.ok) { lastErr = r.error; done(null); return; }
+        done(r);
+      };
+      w.onerror = ev => { lastErr = ev.message; done(null); };
+      w.postMessage({ input, seconds: sec });
+    });
   }
 
   // 편성 끝 → 점검 결과 + 관리자에게 피드백 보내기
@@ -900,7 +920,7 @@
     el.innerHTML = '<div class="box" style="text-align:left;width:min(640px,94vw);max-height:90vh;display:flex;flex-direction:column">' +
       '<h2 style="margin:0 0 6px;font-size:16px">' + type + ' 자동 편성 끝 · 점검 결과</h2>' +
       '<div style="margin-bottom:6px"><span class="lv-위반">위반 ' + hard + '</span> · <span class="lv-주의">주의 ' + (list.length - hard) + '</span>' +
-      ' <span class="note">(자동으로 채운 칸 ' + stats.cells + '개)</span></div>' +
+      ' <span class="note">(자동으로 채운 칸 ' + stats.cells + '개' + (stats.tried && stats.tried.indexOf('·') > 0 ? ' · ' + stats.tried.split('·').length + '개를 짜 봤고 위반 ' + stats.tried + '건 중 가장 적은 것' : '') + ')</span></div>' +
       '<p class="note" style="margin:0 0 6px">마음에 안 드는 줄에 체크하고, 아래에 이유를 적어 <b>관리자에게 보내기</b>를 누르세요. 관리자가 [피드백] 탭에서 모아 보고 편성 규칙을 고칩니다.</p>' +
       '<div style="overflow:auto;flex:1 1 auto;min-height:60px;border:1px solid var(--line);border-radius:6px">' +
       (list.length ? '<table class="list" style="min-width:0"><thead><tr><th style="width:34px"></th><th>수준</th><th>규칙</th><th>대상</th><th>날짜</th><th>내용</th></tr></thead><tbody>' +
