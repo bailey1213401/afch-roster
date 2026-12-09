@@ -117,6 +117,40 @@
   .cal .d.has { background: #fff7fa; }
   .cal .d.sel { background: var(--accent); border-color: var(--accent); }
   .cal .d.sel > b, .cal .d.sel .mk, .cal .d.sel .ov { color: #fff !important; }
+  /* ♥ 쉴 자리 (담당자가 링크를 만들 때 날짜별 자리 수를 같이 올림. 없으면 예전처럼 "휴N") */
+  .cal .d .seats { position: absolute; bottom: 2px; left: 0; right: 0; display: flex; justify-content: center; line-height: 1; }
+  .cal .d .seats i { font-style: normal; font-size: 9px; }
+  .cal .d .seats i.f { color: var(--accent); } .cal .d .seats i.e { color: #e6cbd6; }
+  .cal .d .seats i.x { color: #c62828; font-weight: 700; margin-left: 1px; }
+  .cal .d .seats.sx { font-size: 10px; color: var(--accent-d); font-weight: 700; }
+  .cal .d.full:not(.sel) { background: #ffeef3; }
+  .cal .d.over:not(.sel) { background: #ffdbe5; }
+  .cal .d .fire { position: absolute; top: 1px; right: 2px; font-size: 10px; animation: hWob 1.4s ease-in-out infinite; }
+  .cal .d.sel .seats i.f, .cal .d.sel .seats.sx { color: #fff; } .cal .d.sel .seats i.e { color: #ffc3d7; }
+  .cal .d.pk { outline: 3px solid var(--accent); outline-offset: -1px; }
+  .cal .d.beat .seats i.f { display: inline-block; animation: hBeat .45s 2; }
+  .cal.hc { touch-action: auto; margin-top: 6px; }
+  @keyframes hWob { 0%,100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg) scale(1.15); } }
+  @keyframes hBeat { 50% { transform: scale(1.8); } }
+  .hlegend { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .hlegend b { color: var(--accent); }
+  .hsay { display: flex; gap: 10px; align-items: flex-start; margin-top: 8px; animation: hUp .25s; }
+  .hsay svg { width: 52px; height: 52px; flex: none; animation: hBob 1.6s ease-in-out infinite; }
+  .hsay .bub { flex: 1; background: var(--soft); border-radius: 14px; padding: 8px 12px; font-size: 14px; }
+  .hsay .bub.warn { background: #ffecec; }
+  .hsay .big { font-weight: 700; font-size: 15px; }
+  .hsay .gauge { height: 9px; border-radius: 5px; background: #fff; margin: 4px 0; overflow: hidden; }
+  .hsay .gauge u { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
+  .hsay .who { font-size: 12px; color: var(--muted); }
+  @keyframes hUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @keyframes hBob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+  .hrank { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin: 6px 0 2px; }
+  .hrank button { flex: none; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 4px 10px; text-align: center; font-size: 12px; line-height: 1.3; }
+  .hrank button b { display: block; font-size: 15px; color: var(--accent-d); }
+  .hrank button.cool b { color: #2e7d32; }
+  #bdHeart { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 2px solid #f6dde7; }
+  #bdHeart:empty { display: none; }
+  @media (prefers-reduced-motion: reduce) { .cal .d .fire, .cal .d.beat .seats i.f, .hsay, .hsay svg { animation: none; } }
   .chips label { cursor: pointer; }
   .chips[data-f=code] label { padding: 5px 10px; font-size: 14px; }
   .ents { margin-top: 10px; }
@@ -227,6 +261,7 @@
     <h2>모두의 원티드 현황 <span class="note" id="bdSum"></span></h2>
     <div class="note" style="margin-bottom:8px">모두가 낸 원티드와 사유가 그대로 보입니다. 같은 날 휴무 희망이 많이 몰린 날은 <b style="color:#c62828">⚠</b> 표시 — 다른 날로 옮길 수 있으면 미리 바꿔 주세요.</div>
     <div class="bd-tabs" id="bdTabs"></div>
+    <div id="bdHeart"></div>
     <div id="bdList"></div>
     <button type="button" id="bdReload" style="margin-top:8px">새로고침</button>
   </div>
@@ -497,6 +532,7 @@
   const MAX_ITEMS = 40;
   let ENTRIES = [], eseq = 0;                       // [{id, r, days:[..], kind, code, note}]
   const SEL = { 1: new Set(), 2: new Set() }, KIND = { 1: '희망', 2: '희망' }, PICK = { 1: '', 2: '' };
+  const TAP = { 1: 0, 2: 0 }, BEAT = { 1: null, 2: null };   // 마지막으로 누른 날(말풍선) · 방금 넣은 날(♥ 콩닥)
   const NONE = { 1: false, 2: false, 3: false };   // 순위별 [없음] (넣어 둔 날짜·글은 그대로 두고 보낼 때만 뺌 → 다시 누르면 되살아남)
   function setNone(r, on) {
     NONE[r] = on;
@@ -520,7 +556,7 @@
   function rankCard(r) {
     return '<div class="card rk' + (NONE[r] ? ' isnone' : '') + '" data-r="' + r + '"><h2><button type="button" class="nonebtn" data-none="' + r + '">' + (NONE[r] ? '없음 ✓ (취소)' : '없음') + '</button><span class="rb">' + r + '순위</span> <span class="note">' + (r === 1 ? '꼭 필요함 (가장 먼저 지킴)' : '되면 좋음') + '</span></h2>' +
       '<div class="step">① 날짜 <span class="note" style="font-weight:400">누르면 하루, 손가락으로 끌면 여러 날</span></div>' +
-      '<div class="cal" data-r="' + r + '"></div><div class="note seltxt" style="margin-top:4px"></div>' +
+      '<div class="cal" data-r="' + r + '"></div><div class="note seltxt" style="margin-top:4px"></div><div class="hbox"></div>' +
       '<div class="step">② 희망 / 불희망</div><div class="chips" data-f="kind"><label data-v="희망" class="on">희망 (이 날 이것)</label><label data-v="금지">불희망 (이 날 이것은 빼 주세요)</label></div>' +
       '<div class="step">③ 무엇을</div><div class="chips" data-f="code">' + WCODES.map(([c, n]) => '<label data-v="' + c + '">' + n + '</label>').join('') + '</div>' +
       '<input type="text" data-f="note" maxlength="100" placeholder="사유 (선택)" style="margin-top:10px">' +
@@ -534,15 +570,24 @@
     const mine = {};
     ENTRIES.forEach(e => e.days.forEach(d => { (mine[d] = mine[d] || []).push(e); }));
     let h = WD.map((w, i) => '<div class="wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') + '">' + w + '</div>').join('') + '<div></div>'.repeat(lead);
+    const st = seatType(), cap = st ? SEATS[st] : null, myOff = myOffDays();
     for (let d = 1; d <= nDays; d++) {
       const w = (lead + d - 1) % 7, ms = mine[d] || [], ov = othersOff(d).length;
-      h += '<div class="d' + (w === 0 ? ' sun' : w === 6 ? ' sat' : '') + (SEL[r].has(d) ? ' sel' : '') + (ms.length ? ' has' : '') + '" data-d="' + d + '"><b>' + d + '</b>' +
-        ms.slice(0, 2).map(e => '<span class="mk r' + e.r + '">' + (e.kind === '금지' ? '✕' : '') + esc(SHORT[e.code] || e.code) + '</span>').join('') +
-        (ov ? '<span class="ov" title="이미 휴무·휴가 희망 ' + ov + '명">휴' + ov + '</span>' : '') + '</div>';
+      const c = cap ? cap[d - 1] : null, n = ov + (myOff.has(d) ? 1 : 0);
+      h += '<div class="d' + (w === 0 ? ' sun' : w === 6 ? ' sat' : '') + (SEL[r].has(d) ? ' sel' : '') + (ms.length ? ' has' : '') + (c != null ? seatCls(n, c) : '') + (BEAT[r] && BEAT[r].has(d) ? ' beat' : '') + '" data-d="' + d + '"><b>' + d + '</b>' +
+        ms.slice(0, c != null ? 1 : 2).map(e => '<span class="mk r' + e.r + '">' + (e.kind === '금지' ? '✕' : '') + esc(SHORT[e.code] || e.code) + '</span>').join('') +
+        (c != null ? seatHtml(n, c) : ov ? '<span class="ov" title="이미 휴무·휴가 희망 ' + ov + '명">휴' + ov + '</span>' : '') + '</div>';
     }
+    BEAT[r] = null;
     card(r).querySelector('.cal').innerHTML = h;
     const n = SEL[r].size;
-    card(r).querySelector('.seltxt').innerHTML = n ? '고른 날: <b>' + daysText(Array.from(SEL[r])) + '</b> (' + n + '일) <a href="#" data-clear="' + r + '">지우기</a>' : '<span style="color:#b26a00">휴N</span> = 같은 직군에서 그날 이미 휴무·휴가 희망을 낸 사람 수';
+    card(r).querySelector('.seltxt').innerHTML = n ? '고른 날: <b>' + daysText(Array.from(SEL[r])) + '</b> (' + n + '일) <a href="#" data-clear="' + r + '">지우기</a>'
+      : cap ? '칸 아래 <b style="color:var(--accent)">♥</b> = 그날 이미 휴무·휴가 희망 낸 ' + st + ' · ♡ = 남은 쉴 자리 (대략)'
+      : SEATS && !st ? '이름을 고르면 날짜마다 남은 쉴 자리(♥)가 보입니다.'
+      : '<span style="color:#b26a00">휴N</span> = 같은 직군에서 그날 이미 휴무·휴가 희망을 낸 사람 수';
+    // 마지막으로 누른 날: 간호 알이 그날 자리를 알려 줌
+    const t = TAP[r];
+    card(r).querySelector('.hbox').innerHTML = cap && t && SEL[r].has(t) ? sayHtml(t, cap[t - 1], othersOff(t), true) : '';
     hint(r);
   }
   function drawEnts(r) {
@@ -564,6 +609,7 @@
     const c = e.target.closest('.cal .d'); if (!c) return;
     const r = +c.closest('.cal').dataset.r, d = +c.dataset.d;
     e.preventDefault();
+    TAP[r] = d;
     drag = { r, from: d, on: !SEL[r].has(d), base: new Set(SEL[r]) };
     SEL[r] = new Set(drag.base); if (drag.on) SEL[r].add(d); else SEL[r].delete(d);
     drawCal(r);
@@ -573,7 +619,7 @@
     const d = dayAt(e.clientX, e.clientY); if (!d) return;
     const s = new Set(drag.base), a = Math.min(drag.from, d), b = Math.max(drag.from, d);
     for (let x = a; x <= b; x++) { if (drag.on) s.add(x); else s.delete(x); }
-    if (s.size !== SEL[drag.r].size || Array.from(s).some(x => !SEL[drag.r].has(x))) { SEL[drag.r] = s; drawCal(drag.r); }
+    if (s.size !== SEL[drag.r].size || Array.from(s).some(x => !SEL[drag.r].has(x))) { SEL[drag.r] = s; TAP[drag.r] = d; drawCal(drag.r); }
   });
   ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, () => { drag = null; }));
   $('#ranks').addEventListener('click', e => {
@@ -598,6 +644,7 @@
       if (itemCount() + days.length > MAX_ITEMS) { err.textContent = '한 번에 ' + MAX_ITEMS + '일까지 낼 수 있습니다. 날짜를 줄여 주세요.'; return; }
       const note = rk.querySelector('[data-f=note]').value.trim();
       ENTRIES.push({ id: 'e' + (eseq++), r, days, kind: KIND[r], code: PICK[r], note });
+      if (KIND[r] === '희망' && OFFSET.indexOf(PICK[r]) >= 0) BEAT[r] = new Set(days);   // 내 ♥가 콩닥
       SEL[r].clear(); PICK[r] = ''; rk.querySelector('[data-f=note]').value = '';
       rk.querySelectorAll('[data-f=code] label').forEach(l => l.classList.remove('on'));
       drawAll();
@@ -654,8 +701,75 @@
 
   // 이름 고르기 목록: 담당자가 [원티드 링크 만들기]로 올린 그 달 명단 (없으면 직접 쓰기)
   const OTHER = '__other__';
-  let picking = false, NAMES = [];
+  let picking = false, NAMES = [], SEATS = null;
+
+  // ---------- ♥ 쉴 자리 (담당자가 [원티드 링크 만들기] 때 날짜별 자리 수를 같이 올림) ----------
+  const EGG = '<path d="M60 14c-26 0-42 30-42 56 0 24 18 40 42 40s42-16 42-40c0-26-16-56-42-56z" fill="#f8a5c2"/><path d="M34 22c6-10 46-10 52 0l-4 14H38z" fill="#fff" stroke="#f2a1bd" stroke-width="2"/><rect x="56" y="20" width="8" height="14" rx="1.5" fill="#e8467c"/><rect x="53" y="23" width="14" height="8" rx="1.5" fill="#e8467c"/><ellipse cx="46" cy="58" rx="4" ry="5.5" fill="#4a2b38"/><ellipse cx="74" cy="58" rx="4" ry="5.5" fill="#4a2b38"/><ellipse cx="38" cy="68" rx="6" ry="3.5" fill="#f06292" opacity=".45"/><ellipse cx="82" cy="68" rx="6" ry="3.5" fill="#f06292" opacity=".45"/>';
+  const MOUTH = { ok: '<path d="M53 68q7 7 14 0" fill="none" stroke="#4a2b38" stroke-width="2.6" stroke-linecap="round"/>', hmm: '<path d="M53 71h14" stroke="#4a2b38" stroke-width="2.6" stroke-linecap="round"/>', oh: '<ellipse cx="60" cy="71" rx="5" ry="6" fill="#4a2b38"/>' };
+  /** 내 직군 (이름을 골랐으면 그 직군, 직군이 하나뿐이면 그것) */
+  function seatType() {
+    if (!SEATS) return '';
+    const t = typeOf(myName());
+    if (t) return SEATS[t] ? t : '';
+    const ks = Object.keys(SEATS); return ks.length === 1 ? ks[0] : '';
+  }
+  /** 이 신청서에서 내가 휴무·휴가 희망으로 넣은 날 */
+  function myOffDays() {
+    const s = new Set();
+    ENTRIES.forEach(e => { if (!NONE[e.r] && e.kind === '희망' && OFFSET.indexOf(e.code) >= 0) e.days.forEach(d => s.add(d)); });
+    return s;
+  }
+  const seatCls = (n, c) => n > c ? ' over' : n === c && c > 0 ? ' full' : '';
+  const maxHearts = () => (window.matchMedia && matchMedia('(min-width: 700px)').matches ? 8 : 5);
+  function seatHtml(n, c) {
+    const fire = n > c ? '<span class="fire">🔥</span>' : '';
+    if (c > maxHearts()) return fire + '<span class="seats sx" title="쉴 자리 ' + c + '개 중 ' + n + '명">♥' + n + '/' + c + '</span>';
+    return fire + '<span class="seats" title="쉴 자리 ' + c + '개 중 ' + n + '명">' + Array.from({ length: c }, (_, i) => '<i class="' + (i < n ? 'f' : 'e') + '">' + (i < n ? '♥' : '♡') + '</i>').join('') +
+      (n > c ? '<i class="x">+' + (n - c) + '</i>' : '') + '</span>';
+  }
+  /** 간호 알 말풍선. list = 그날 휴무 희망 낸 사람들, forMe = 신청서(내가 내면 어떻게 되는지) */
+  function sayHtml(d, c, list, forMe) {
+    const n = list.length, w = new Date(Y, M - 1, d).getDay();
+    const full = forMe ? n >= c : n > c;
+    const face = full ? 'oh' : (forMe ? n + 1 === c : n === c) ? 'hmm' : 'ok';
+    const msg = forMe
+      ? (n === 0 ? '아직 아무도 안 냈어요. 쉬기 좋은 날이에요 🌿'
+        : n + 1 < c ? '쉴 자리가 ' + (c - n) + '개 남았어요. 내도 괜찮아 보여요 😊'
+        : n + 1 === c ? '내가 내면 딱 꽉 차요 🙂'
+        : '이미 꽉 찼어요 (' + n + '/' + c + '). 겹치면 모두 들어주기 어려울 수 있어요. 옮길 수 있으면 옆 날짜도 봐 주세요 🙏')
+      : (n === 0 ? '아직 아무도 안 낸 날이에요 🌿' : n < c ? '쉴 자리가 ' + (c - n) + '개 남았어요 😊' : n === c ? '딱 꽉 찼어요 😮' : (n - c) + '명 넘쳤어요! 🔥');
+    return '<div class="hsay"><svg viewBox="0 0 120 120" aria-hidden="true">' + EGG + MOUTH[face] + '</svg><div class="bub' + (full ? ' warn' : '') + '">' +
+      '<div class="big">' + M + '월 ' + d + '일 (' + WD[w] + ')</div><div>쉴 자리 ' + c + '개 중 <b>' + n + '명</b>' + (forMe ? ' (나 빼고)' : '') + '</div>' +
+      '<div class="gauge"><u style="width:' + (c ? Math.min(100, n / c * 100) : 100) + '%;' + (n > c ? 'background:#c62828' : '') + '"></u></div>' +
+      '<div>' + msg + '</div>' + (n ? '<div class="who">' + esc(whoText(list)) + '</div>' : '') + '</div></div>';
+  }
+  // 모두의 원티드 위쪽: 인기 날짜 + ♥ 달력 (누르면 그날 말풍선)
+  let BPICK = 0;
+  function drawHeartBoard() {
+    const box = $('#bdHeart');
+    const t = bdTab && SEATS && SEATS[bdTab] ? bdTab : seatType() || (SEATS ? Object.keys(SEATS)[0] : '');
+    if (!SEATS || !t || !SEATS[t]) { box.innerHTML = ''; return; }
+    const cap = SEATS[t], lead = new Date(Y, M - 1, 1).getDay();
+    const offOf = d => { const seen = {}; return BOARD.filter(r => r.day === d && isOff(r) && (typeOf(r.name) || t) === t).sort((a, b) => a.rank - b.rank).filter(r => !seen[r.name] && (seen[r.name] = 1)); };
+    const cnt = {}; for (let d = 1; d <= nDays; d++) cnt[d] = offOf(d).length;
+    const ds = Object.keys(cnt).map(Number);
+    const hot = ds.filter(d => cnt[d]).sort((a, b) => (cnt[b] - cap[b - 1]) - (cnt[a] - cap[a - 1]) || cnt[b] - cnt[a] || a - b).slice(0, 3);
+    const cool = ds.filter(d => !cnt[d] && cap[d - 1] > 0).sort((a, b) => cap[b - 1] - cap[a - 1] || a - b).slice(0, 2);
+    let h = '<div class="hrank">' + hot.map((d, i) => '<button type="button" data-go="' + d + '">' + ['🥇', '🥈', '🥉'][i] + ' 인기<b>' + d + '일</b>' + cnt[d] + '/' + cap[d - 1] + '</button>').join('') +
+      cool.map(d => '<button type="button" class="cool" data-go="' + d + '">🌿 여유<b>' + d + '일</b>0/' + cap[d - 1] + '</button>').join('') + '</div>';
+    h += '<div class="cal hc">' + WD.map((w, i) => '<div class="wd' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') + '">' + w + '</div>').join('') + '<div></div>'.repeat(lead);
+    for (let d = 1; d <= nDays; d++) {
+      const w = (lead + d - 1) % 7, c = cap[d - 1], n = cnt[d];
+      h += '<div class="d' + (w === 0 ? ' sun' : w === 6 ? ' sat' : '') + seatCls(n, c) + (d === BPICK ? ' pk' : '') + '" data-go="' + d + '"><b>' + d + '</b>' + seatHtml(n, c) + '</div>';
+    }
+    h += '</div><div class="hlegend">' + t + ' 쉴 자리: <b>♥</b> 휴무·휴가 희망 낸 사람 · ♡ 남은 자리 · 🔥 자리보다 많이 몰림 (자리 수는 대략)</div>';
+    if (BPICK) h += sayHtml(BPICK, cap[BPICK - 1], offOf(BPICK), false);
+    box.innerHTML = h;
+  }
+  $('#bdHeart').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return; BPICK = +b.dataset.go === BPICK ? 0 : +b.dataset.go; drawHeartBoard(); });
   function showNames(list) {
+    const meta = (list || []).find(x => x && !x.name && x.seats);   // 담당자가 같이 올린 날짜별 쉴 자리 수
+    SEATS = meta && meta.seats && Object.keys(meta.seats).length ? meta.seats : null;
     list = (list || []).filter(x => x && x.name);
     NAMES = list; drawBoard();
     if (!list.length) return;
@@ -783,6 +897,7 @@
     if (memos.length) h += '<div style="margin-top:10px;padding-top:8px;border-top:2px solid #f1cfdc"><b>하고 싶은 말</b>' +
       memos.map(r => '<div style="margin:4px 0"><b>' + esc(r.name) + '</b> <span class="note">' + esc(r.memo) + '</span></div>').join('') + '</div>';
     $('#bdList').innerHTML = h;
+    drawHeartBoard();
     itemHints();
   }
   $('#bdTabs').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { bdTab = b.dataset.t; drawBoard(); } });

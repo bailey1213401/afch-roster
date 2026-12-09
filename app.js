@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-1';
+  const APP_VER = '12.10-2';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -136,7 +136,7 @@
         async getDeadline(month) {
           const { data, error } = await sb.from('roster_wish_names').select('deadline,names,updated_at,updated_by').eq('month', month).maybeSingle();
           if (error) throw error;
-          return data ? { published: true, deadline: data.deadline, at: data.updated_at, by: data.updated_by || '', n: Array.isArray(data.names) ? data.names.length : 0 } : { published: false, deadline: null };
+          return data ? { published: true, deadline: data.deadline, at: data.updated_at, by: data.updated_by || '', n: Array.isArray(data.names) ? data.names.filter(x => x && x.name).length : 0 } : { published: false, deadline: null };
         },
         async setDeadline(month, iso) {
           const { data, error } = await sb.from('roster_wish_names').update({ deadline: iso }).eq('month', month).select('month');
@@ -2506,6 +2506,25 @@
   }
   const groupsOf = t => (t === 'AN' ? AN_GROUP_LIST : RN_GROUP_LIST);
 
+  // 원티드 신청 화면의 ♥ 자리: 그날 쉴 수 있는 사람 수(대략)
+  // = 그 직군 인원(실습 빼고) − 필요 인원(낮+초+밤) − 밤번 다음 날 쉬는 사람(밤 인원). 휴일 = 토·일·[설정]의 공휴일·양력 고정 공휴일
+  const FIXED_HOL = ['01-01', '03-01', '05-05', '06-06', '08-15', '10-03', '10-09', '12-25'];
+  function wishSeats(mk, staff) {
+    const y = +mk.slice(0, 4), m = +mk.slice(5), n = new Date(y, m, 0).getDate(), need = S.config.need || {};
+    const hol = new Set((S.config.holidays || []).map(h => String(h.date).trim()).filter(s => s.indexOf(mk) === 0).map(s => +s.slice(8)));
+    const g = (k, h) => Number((need[k] || [])[h]) || 0, out = {};
+    TYPES.forEach(t => {
+      const cnt = staff.filter(p => p.name && p.type === t && p.group !== '실습').length, pre = t.toLowerCase();
+      if (!cnt) return;
+      out[t] = Array.from({ length: n }, (_, i) => {
+        const d = i + 1, w = new Date(y, m - 1, d).getDay();
+        const h = w === 0 || w === 6 || hol.has(d) || FIXED_HOL.indexOf(String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')) >= 0 ? 1 : 0;
+        return Math.max(0, cnt - g(pre + 'Day', h) - g(pre + 'Eve', h) - 2 * g(pre + 'Night', h));
+      });
+    });
+    return out;
+  }
+
   // ---------------------------------------------------------------- ⭐ 할 일 (징검다리)
   // 지금 할 일 하나 + 큰 버튼 하나 + ↩ 되돌리기. 옆(좁은 화면은 아래)에는 그 단계의 원래 기능을 그대로 펼쳐 둠 (같은 함수를 불러 씀)
   // ①명단 ②원티드 종합 ③(n-1)월 근무표 확인 ④시작 → 달이 바뀐 뒤 ⑤원티드 넣기 ⑥RN 편성 ⑦AN 편성 ⑧마무리
@@ -3354,6 +3373,7 @@
     } else if (act === 'prepPublish') {
       const names = P.staff.filter(p => p.name).map(p => ({ type: p.type, name: p.name }));
       if (!names.length) { toast('명단이 비어 있습니다.'); return; }
+      names.push({ seats: wishSeats(P.month, P.staff), at: new Date().toISOString() });   // 신청 화면의 ♥ 자리 (이름 없는 줄이라 명단에는 안 보임)
       busy('명단 올리는 중…');
       try { await store.publishNames(P.month, names, S.user); }
       catch (e) { idle(); toast('올리지 못했습니다: ' + e.message + ' (prep.sql을 돌렸는지 확인)'); return; }
