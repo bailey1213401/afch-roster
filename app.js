@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-6';
+  const APP_VER = '12.10-7';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -158,6 +158,10 @@
           const { data, error } = await sb.from('roster_notice').select('type,at,by').eq('month', month);
           if (error) throw error; return data || [];
         },
+        async noticeFull(month) {   // 공지한 표 내용까지 (공지 뒤 바뀐 칸 비교용)
+          const { data, error } = await sb.from('roster_notice').select('type,at,by,data').eq('month', month);
+          if (error) throw error; return data || [];
+        },
         async noticeSet(month, type, data, by) {
           const { error } = await sb.from('roster_notice').upsert({ month, type, data, at: new Date().toISOString(), by });
           if (error) throw error;
@@ -240,6 +244,7 @@
       async chatMark(id, patch) { const l = get('chat') || []; l.forEach(x => { if (x.id === id) Object.assign(x, patch); }); put('chat', l); },
       async chatList(n) { return (get('chat') || []).slice(0, n); },
       async noticeGet(month) { return TYPES.map(t => { const v = get('notice:' + month + ':' + t); return v && { type: t, at: v.at, by: v.by }; }).filter(Boolean); },
+      async noticeFull(month) { return TYPES.map(t => { const v = get('notice:' + month + ':' + t); return v && { type: t, at: v.at, by: v.by, data: v.data }; }).filter(Boolean); },
       async noticeSet(month, type, data, by) { put('notice:' + month + ':' + type, { month, type, data, at: new Date().toISOString(), by }); },
       async noticeDel(month, type) { localStorage.removeItem(P + 'notice:' + month + ':' + type); },
     };
@@ -678,7 +683,8 @@
     const found = S.check[type];
     const hardN = found ? found.filter(f => f.level === '위반').length : 0;
     const warnN = found ? found.length - hardN : 0;
-    let h = '<div class="bar">' +
+    ntcLoad();
+    let h = ntcWarn([type]) + '<div class="bar">' +
       '<button data-act="check" data-type="' + type + '">규칙 검사</button>' +
       '<button data-act="clearAuto" data-type="' + type + '">자동 편성 지우기</button>' +
       '<button class="primary" data-act="generate" data-type="' + type + '">' + type + ' 자동 편성</button>' +
@@ -854,6 +860,11 @@
     else if (/^(prep|role)/.test(act)) prepAction(act, el);
     else if (act === 'xlsx') exportXlsx();
     else if (act === 'notice') noticeDialog(type);
+    else if (act === 'ntcRepub') {
+      const t = el.dataset.type, s = ntcState(t);
+      if (!confirm(S.config.month + '월 ' + t + ' 근무표를 지금 모습으로 다시 공지할까요?' + (s && s.ch ? '\n\n바뀐 칸 ' + s.ch.length + '개가 간호사 화면에 반영됩니다.' : ''))) return;
+      await ntcPub([t], '다시 공지'); render();
+    }
     else if (act === 'checkAll') { TYPES.forEach(runCheck); render(); }
     else if (act === 'goto') { S.tab = el.dataset.type; render(); }
     else if (act === 'addWish') { S.wishes.push({ name: '', day: '', kind: '희망', code: '휴', rank: 3, note: '' }); markDirty('wishes'); render(); }
@@ -1744,6 +1755,60 @@
       times: S.config.times || {},   // 신청 화면 캘린더 넣기용 근무 시각 {D: ['07:00','15:00'], ...}
     };
   }
+  // ---------- 공지 상태: 공지한 표와 지금 표를 비교 (공지 뒤 바뀌었으면 '다시 공지' 알림) ----------
+  function ntcLoad(force) {
+    if (!isAdmin()) return;
+    const mk = monthKey(), N = S.ntc;
+    if (!force && N && N.mk === mk && (N.busy || Date.now() - N.t < 60000)) return;
+    S.ntc = { mk, t: Date.now(), busy: true, rows: N && N.mk === mk ? N.rows : null };
+    store.noticeFull(mk).then(rs => { S.ntc = { mk, t: Date.now(), rows: rs || [] }; render(); })
+      .catch(() => { S.ntc = { mk, t: Date.now(), rows: null }; });
+  }
+  function ntcState(t) {
+    const N = S.ntc; if (!N || N.mk !== monthKey() || !N.rows) return null;
+    if (!S.rosters[t] || !S.rosters[t].staff.some(p => p.name)) return null;
+    const r = N.rows.find(x => x.type === t); if (!r) return { st: 'no' };
+    const old = {}; ((r.data && r.data.staff) || []).forEach(p => { old[p.n] = p.c || []; });
+    const ch = [], seen = new Set();
+    noticeData(t).staff.forEach(p => {
+      seen.add(p.n); const o = old[p.n];
+      if (!o) { ch.push(p.n + ' 추가'); return; }
+      p.c.forEach((c, d) => { if ((o[d] || '') !== c) ch.push(p.n + ' ' + (d + 1) + '일 ' + (o[d] || '빈칸') + '→' + (c || '빈칸')); });
+    });
+    Object.keys(old).forEach(n => { if (!seen.has(n)) ch.push(n + ' 빠짐'); });
+    return { st: ch.length ? 'chg' : 'ok', at: r.at, ch };
+  }
+  async function ntcPub(ts, why) {
+    busy('공지하는 중…');
+    try {
+      for (const t of ts) await store.noticeSet(monthKey(), t, noticeData(t), S.user);
+      log(ts[0], S.config.month + '월 ' + ts.join('·') + ' 근무표 공지' + (why ? ' (' + why + ')' : ''));
+    } catch (e) { toast('공지하지 못했습니다: ' + e.message); return false; } finally { idle(); }
+    toast(ts.join('·') + ' 근무표를 공지했습니다.');
+    ntcLoad(true); return true;
+  }
+  const ntcWhen = at => { const d = new Date(at); return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  // RN·AN 공지 상태 칸 두 개
+  function ntcBoxes() {
+    const one = t => {
+      const s = ntcState(t); if (!s) return '';
+      const [bd, bg, fg, txt] = s.st === 'ok' ? ['#a5d6a7', '#f1f8f1', '#2e7d32', '공지 중 · ' + ntcWhen(s.at)] : s.st === 'chg' ? ['#f59e0b', '#fffbeb', '#b45309', '바뀜 · 다시 공지 필요'] : ['#f3c6d6', '#fff7fa', '#c62828', '공지 안 함'];
+      return '<div style="flex:1;border:1px solid ' + bd + ';background:' + bg + ';border-radius:10px;padding:7px;font-size:13px;text-align:center"><b style="display:block;font-size:15px;color:' + fg + '">' + t + '</b>' + txt + '</div>';
+    };
+    const h = TYPES.map(one).join('');
+    return h ? '<div style="display:flex;gap:6px;margin:0 0 10px">' + h + '</div>' : '';
+  }
+  // 공지 뒤 바뀐 표 알림 + [📢 다시 공지]
+  function ntcWarn(types) {
+    return types.map(t => {
+      const s = ntcState(t); if (!s || s.st !== 'chg') return '';
+      const l = s.ch.slice(0, 6).join(' · ') + (s.ch.length > 6 ? ' 외 ' + (s.ch.length - 6) + '개' : '');
+      return '<div style="background:#fffbeb;border:1.5px solid #f59e0b;border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:14px;line-height:1.5;text-align:left">' +
+        '<b style="color:#b45309">📢 ' + t + '이 공지한 뒤에 바뀌었어요</b><br>간호사들은 아직 <b>예전 ' + t + ' 표</b>를 보고 있어요.' +
+        '<div style="font-size:12px;color:#7a4b00;background:#fff;border-radius:8px;padding:6px 8px;margin:6px 0 8px">바뀐 칸 ' + s.ch.length + '개 · ' + esc(l) + '</div>' +
+        '<button data-act="ntcRepub" data-type="' + t + '" style="width:100%;font-size:15px;font-weight:700;padding:10px;border-radius:10px;border:0;background:#f59e0b;color:#fff">📢 ' + t + ' 다시 공지</button></div>';
+    }).join('');
+  }
   async function noticeDialog(type) {
     closePicker();
     const mk = monthKey(), ym = S.config.month + '월';
@@ -1809,13 +1874,13 @@
           log(ts[0], ym + ' ' + ts.join('·') + ' 근무표 공지');
           toast('공지했습니다. 원티드 화면 [📅 근무표]에 바로 보입니다.');
         } catch (err) { $('#ntErr').textContent = '공지하지 못했습니다: ' + err.message; return; } finally { idle(); }
-        await draw();
+        ntcLoad(true); await draw();
       } else if (act === 'del') {
         if (!confirm(ym + ' ' + ts.join('·') + ' 공지를 내릴까요? 원티드 화면에서 안 보이게 됩니다.')) return;
         busy('공지 내리는 중…');
         try { for (const t of ts) await store.noticeDel(mk, t); log(ts[0], ym + ' ' + ts.join('·') + ' 근무표 공지 내림'); toast('공지를 내렸습니다.'); }
         catch (err) { $('#ntErr').textContent = '내리지 못했습니다: ' + err.message; return; } finally { idle(); }
-        await draw();
+        ntcLoad(true); await draw();
       }
     });
     el.innerHTML = '<div class="box">불러오는 중…</div>';
@@ -3162,10 +3227,13 @@
     } else {
       TYPES.forEach(t => { if (!S.check[t]) runCheck(t); });
       const hard = t => (S.check[t] || []).filter(f => f.level === '위반').length;
-      const fin = T.ph === 'fin';
-      say = fin ? tgt + ' 근무표 완성! 수고하셨어요. ' + mkLabel(nextMk()) + ' 준비는 원티드 받을 때쯤 여기서 시작하면 돼요.'
-        : '거의 다 왔어요. 남은 위반은 RN ' + hard('RN') + '개, AN ' + hard('AN') + '개예요. 옆 검사결과 줄을 누르면 그 근무표로 가요. 괜찮으면 마무리를 누르세요.';
-      btn = fin ? big('prepStart', mkLabel(nextMk()) + ' 근무표 준비 시작') : big('todoFin', '마무리');
+      const fin = T.ph === 'fin', adm = isAdmin();
+      ntcLoad();
+      say = fin ? tgt + ' 근무표 완성! 수고하셨어요. 근무가 바뀌면 [RN 근무표]·[AN 근무표] 탭에서 그 칸만 고치고, 여기서 [다시 공지]만 누르면 돼요.'
+        : '거의 다 왔어요. 남은 위반은 RN ' + hard('RN') + '개, AN ' + hard('AN') + '개예요. 옆 검사결과 줄을 누르면 그 근무표로 가요. 괜찮으면 마무리를 누르세요.' + (adm ? ' RN·AN 공지까지 해 드려요.' : '');
+      const nb = adm ? ntcBoxes() : '';
+      btn = fin ? ntcWarn(TYPES) + nb + big('prepStart', mkLabel(nextMk()) + ' 근무표 준비 시작')
+        : nb + big('todoFin', adm ? '마무리 · RN·AN 공지까지' : '마무리');
       un = fin ? undo('todoUnfin', '마무리 취소') : undo('clearAuto', 'AN 자동 편성 지우기', ' data-type="AN"');
       tools = '<div class="bar" style="margin-bottom:8px"><button data-act="xlsx">xlsx 내려받기</button>' +
         (isAdmin() ? TYPES.map(t => '<button data-act="notice" data-type="' + t + '">📢 ' + t + ' 공지하기</button>').join('') : '') +
@@ -3231,7 +3299,7 @@
       return { did: t + ' 자동 편성 (파란 글씨 ' + autoN(t) + '칸) · 위반 ' + hard(t) + '개', un: { act: 'clearAuto', data: { type: t }, label: t + ' 자동 편성 지우기' },
         effect: t + '의 파란 글씨만 지워요. 직접 넣은 칸과 원티드는 그대로예요. 지우기 직전 상태는 버전으로도 저장돼요.' };
     }
-    return { did: '마무리' + when(af.fin), un: { act: 'todoUnfin', label: '마무리 취소', ask: 1 }, effect: '마무리 전으로 돌아가 다시 고칠 수 있어요.' };
+    return { did: '마무리' + when(af.fin), un: { act: 'todoUnfin', label: '마무리 취소', ask: 1 }, effect: '마무리 전으로 돌아가요. 공지한 근무표는 그대로예요. (근무만 바꿨다면 되돌리지 말고 [다시 공지]만 누르세요)' };
   }
   async function todoAction(act, el) {
     const P = S.prep, now = new Date().toISOString();
@@ -3278,6 +3346,18 @@
     }
     else if (act === 'todoFin' || act === 'todoUnfin') {
       const on = act === 'todoFin';
+      if (on && isAdmin()) {   // 마무리 = 공지까지 (깜빡하지 않게)
+        const ts = TYPES.filter(t => S.rosters[t] && S.rosters[t].staff.some(p => p.name));
+        TYPES.forEach(t => { if (!S.check[t]) runCheck(t); });
+        const hv = t => (S.check[t] || []).filter(f => f.level === '위반').length;
+        const a = await ask('📢 ' + mkLabel(P.month) + ' 근무표 마무리',
+          '지금 ' + ts.join('·') + ' 근무표를 <b>공지</b>하고 완성으로 표시할게요. 간호사들이 신청 화면 [📅 근무표]에서 바로 봐요.' +
+          '<div class="note" style="margin-top:6px">' + ts.map(t => t + ' 위반 ' + hv(t) + '개').join(' · ') + '</div>' +
+          '<div class="note" style="margin-top:6px">나중에 근무를 바꾸면 할 일에서 [다시 공지]만 누르면 돼요. 단계로 돌아갈 필요 없어요.</div>',
+          ['공지하고 마무리', '공지 없이 마무리', '아직']);
+        if (a === 2) return;
+        if (a === 0 && !(await ntcPub(ts, '마무리'))) return;
+      }
       P.after = Object.assign({}, P.after, { fin: on ? { by: S.user, at: now } : null });
       log('prep', mkLabel(P.month) + ' 근무표 ' + (on ? '마무리' : '마무리 취소') + ' (할 일)'); markDirty('prep'); render();
     }
@@ -3922,6 +4002,21 @@
     else if (act === 'prepNewMonth') {
       const empty = P.staff.filter(p => !p.name).length;
       if (empty) { toast('이름이 빈 줄이 ' + empty + '개 있습니다. 채우거나 지워 주세요.'); return; }
+      // 지금 달을 보관본으로 넘기기 전에: 공지를 안 했거나 공지 뒤 바뀌었으면 묻기
+      if (isAdmin()) {
+        let rs = null; try { rs = await store.noticeFull(monthKey()); S.ntc = { mk: monthKey(), t: Date.now(), rows: rs }; } catch (e) { rs = null; }
+        const bad = rs ? TYPES.filter(t => { const s = ntcState(t); return s && s.st !== 'ok'; }) : [];
+        if (bad.length) {
+          const cm = S.config.month + '월';
+          const never = bad.some(t => ntcState(t).st === 'no');
+          const a = await ask('⚠ ' + cm + ' 근무표, ' + (never ? '공지를 아직 안 했어요' : '공지한 뒤에 바뀌었어요'),
+            '다음 달로 넘어가면 ' + cm + ' 표는 보관본이 돼요. 넘어가기 전에 공지해 둘까요?' + ntcBoxes().replace('margin:0 0 10px', 'margin:8px 0 4px') +
+            '<div class="note">깜빡했어도 나중에 [📢 공지하기] → 📦 ' + cm + ' 보관본으로 공지할 수 있어요.</div>',
+            [bad.join('·') + ' 공지하고 시작', '그냥 시작', '취소']);
+          if (a === 2) return;
+          if (a === 0 && !(await ntcPub(bad, '다음 달 시작 전'))) return;
+        }
+      }
       const plan = P.staff.map(p => Object.assign({}, p));
       if (!(await newMonth(plan))) return;
       P.done = { by: S.user, at: new Date().toISOString(), from: S.lastArchived || '' }; markDirty('prep'); await flush();
