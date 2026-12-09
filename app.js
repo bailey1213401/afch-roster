@@ -2761,7 +2761,8 @@
     images = await Promise.all(images.map(b => shrinkB64(b, READ_PX)));
     // 근무표 사진은 1장씩, 그리고 사람을 앞·뒤 절반으로 나눠 동시에 읽어 합침
     //  (한 번에 읽으면 2분 반이 넘어 서버 시간 제한(150초)에 걸림)
-    const hasNames = TYPES.some(t => S.rosters[t] && S.rosters[t].staff.length > 1);
+    // 사람을 나눠 읽으면(묶음별 요청) 줄을 다른 사람 것으로 잘못 붙이는 일이 생겨(2026-12-09) 끔. 사진 1장 = 요청 1개
+    const hasNames = false;
     if (kind === 'roster' && (images.length > 1 || hasNames)) {
       const jobs = [];
       images.forEach(im => { if (hasNames) [1, 2, 3, 4].forEach(h => jobs.push([im, h])); else jobs.push([im, 0]); });
