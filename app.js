@@ -450,7 +450,7 @@
         '<li>다음 달 원티드는 미리 받아 둘 수 있고, [다음 달 근무표 시작] 뒤에 표에 넣을 수 있습니다.</li></ul>') +
       sec('다음 달 준비 (명단·원티드·최종본을 한 화면에서)',
         '<ol><li><b>다음 달 준비</b> 탭 → [○월 준비 시작]: 이번 달 명단에서 전출·전역자를 뺀 다음 달 명단이 만들어집니다.</li>' +
-        '<li>맨 위 <b>[사진 올리기]</b>: 다음 달 명단 사진·이번 달 근무표 최종본 사진을 올리면 Friday가 읽어 미리 보기를 띄웁니다. 확인 후 넣습니다.</li>' +
+        '<li><b>사진 올리기</b>: ① <b>[명단 사진 올리기]</b>, ③ <b>[RN 사진 올리기]·[AN 사진 올리기]</b>로 올리면 Friday가 읽어 미리 보기를 띄웁니다. 확인 후 넣습니다. (테스트 창에서 넣은 것은 실제 근무표에 저장되지 않습니다)</li>' +
         '<li><b>① 명단·grade</b>: 전입자 추가, grade 변경, 삭제. "말로 입력" 칸에 "박서준 10~14일 교육"처럼 적으면 기간이 들어갑니다.</li>' +
         '<li><b>② 원티드 받기</b> → [원티드 링크 만들기 · 명단 공개]: 신청 페이지 이름 목록이 올라가고 단톡방 문구가 복사됩니다.</li>' +
         '<li><b>③ 이번 달 최종본</b>: 사진 또는 [붙여넣기]로 RN·AN을 넣습니다. 마지막 5일이 다음 달 "전월 말"이 됩니다.</li>' +
@@ -1499,7 +1499,7 @@
   // id → { tab, sel, label }. Friday는 이 지도와 사용 설명서만 보고 답함
   const GO = {
     prep: { tab: 'prep', sel: '#tabs [data-tab="prep"]', label: '다음 달 준비 탭 (명단·원티드 링크·최종본 넣기·다음 달 시작)' },
-    prepPhotos: { tab: 'prep', sel: '[data-act="prepPhotos"]', label: '다음 달 준비 > [사진 올리기] (명단·최종본 사진을 Friday가 읽음)' },
+    prepPhotos: { tab: 'prep', sel: '[data-act="photo"][data-type="RN"]:not([data-what])', label: '다음 달 준비 > ③ [RN 사진 올리기]·[AN 사진 올리기] (이번 달 최종본 사진을 Friday가 읽음. 명단 사진은 ① [명단 사진 올리기])' },
     prepPublish: { tab: 'prep', sel: '[data-act="prepPublish"]', label: '다음 달 준비 > ② [원티드 링크 만들기 · 명단 공개]' },
     prepPaste: { tab: 'prep', sel: '[data-act="prepPaste"]', label: '다음 달 준비 > ③ 최종본 붙여넣기' },
     rn: { tab: 'RN', sel: '#tabs [data-tab="RN"]', label: 'RN 근무표 탭' },
@@ -2456,7 +2456,7 @@
     h += '<div class="card' + (st.staff && st.prev ? ' stepdone' : '') + '"><h2>' + nm + ' 근무표 준비 중</h2><p class="note">시작: ' + esc(askWhen(P.startedAt)) + ' · ' + esc(P.startedBy) + (P.done ? ' · <b>' + nm + ' 근무표 시작함</b>' : '') + '</p>' +
       (st.prev ? '<div>③ ' + S.config.month + '월 근무표 최종본: <span style="color:#2e7d32;font-weight:700">완료 ✓</span> <span class="note">(다시 할 필요 없음)</span></div>' : phLine('prev', S.config.month + '월 근무표 최종본 사진')) +
       (st.staff ? '<div>① ' + nm.replace(/^\d+년 /, '') + ' 명단: <span style="color:#2e7d32;font-weight:700">완료 ✓</span></div>' : phLine('staff', nm.replace(/^\d+년 /, '') + ' 명단(grade) 사진')) +
-      (can && !P.done ? '<div class="bar" style="margin-top:8px"><button class="primary" data-act="prepPhotos">사진 올리기</button><span class="note">올리면 Claude가 읽어서 ①명단·③근무표 미리 보기를 띄웁니다. 확인 후 넣으세요.</span></div>' : '') + '</div>';
+      '</div>';
 
     // ① 명단
     const cnt = t => P.staff.filter(p => p.type === t).length;
@@ -2490,7 +2490,7 @@
 
     // ③ 이번 달 최종본
     h += card(st.prev) + '<h2>③ ' + S.config.month + '월 근무표 최종본 ' + done(st.prev) + '</h2>' +
-      '<p class="note">위 [사진 올리기]로 최종본 사진을 올리면 Claude가 읽어 RN·AN을 차례로 넣습니다. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
+      '<p class="note">아래 [RN 사진 올리기]·[AN 사진 올리기]로 최종본 사진을 올리면 Friday가 읽어 바뀌는 칸을 미리 보여 줍니다. 확인 후 넣으세요. 엑셀에서 복사해 붙여 넣어도 됩니다. 마지막 5일은 ' + nm.replace(/^\d+년 /, '') + ' 편성의 "전월 말"이 됩니다. RN·AN 둘 다 넣으면 자동으로 완료됩니다.</p>' +
       (can && !st.prev ? '<div class="bar"><button class="primary step" data-act="prepCurrent">✓ 지금 RN·AN 표가 최종본 (사진 없이)</button><span class="note">RN·AN 근무표 탭을 이미 최신으로 고쳐 두었으면 이것만 누르면 됩니다 (크레딧 안 씀).</span></div>' : '') +
       TYPES.map(t => { const x = (P.pasted || {})[t]; return '<div>' + t + ': ' + (x ? '<span style="color:#2e7d32;font-weight:700">' + (x.current ? '지금 표 사용 ✓' : '넣음 ✓') + '</span> <span class="note">' + x.n + '칸 · ' + esc(askWhen(x.at)) + ' · ' + esc(x.by) + '</span> <button data-act="prepSee" data-type="' + t + '">' + t + ' 근무표 보기</button>' : '<span class="lv-주의">아직 안 넣음</span>') + '</div>'; }).join('') +
       (st.prev ? '<details style="margin-top:6px"><summary class="note" style="cursor:pointer">다시 넣기 (사진·붙여넣기)</summary>' : '') +
@@ -2954,7 +2954,7 @@
         staff.push({ type: t, group: p.group || groupsOf(t)[0], role: p.role || '', name: p.name });
       }));
       S.prep = { month: nextMk(), startedBy: S.user, startedAt: new Date().toISOString(), staff, steps: { staff: null, wish: null, prev: null }, published: null, done: null };
-      log('prep', nm + ' 근무표 준비 시작'); markDirty('prep'); render(); prepPhotoDialog(); return;
+      log('prep', nm + ' 근무표 준비 시작'); markDirty('prep'); render(); return;
     }
     if (!P) return;
     if (act === 'prepPhotos') { prepPhotoDialog(); return; }
