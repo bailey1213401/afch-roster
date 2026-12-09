@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-5';
+  const APP_VER = '12.10-6';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -259,8 +259,8 @@
   }
   const monthKey = () => S.config.year + '-' + String(S.config.month).padStart(2, '0');
 
-  function monthDays() {
-    const y = S.config.year, m0 = S.config.month - 1;
+  function monthDays(yy, mm) {   // 인자 없으면 지금 근무표 달
+    const y = yy || S.config.year, m0 = (mm || S.config.month) - 1;
     const n = new Date(y, m0 + 1, 0).getDate();
     const hol = {};
     (S.config.holidays || []).forEach(h => { hol[String(h.date).trim()] = h.name || '공휴일'; });
@@ -1734,12 +1734,13 @@
   }
   // 📢 공지하기: 지금 표(이름·코드)를 원티드 신청 화면 [📅 근무표]에 올림. 공지 뒤에 고친 것은 다시 공지해야 보임
   const noticeLink = () => new URL('wish.html#roster', location.href).href;
-  function noticeData(type) {
-    const days = monthDays();
+  // arch: 지난달 보관본으로 공지할 때 { mk, roster } (이미 다음 달로 넘어간 뒤 깜빡한 경우)
+  function noticeData(type, arch) {
+    const mk = arch ? arch.mk : monthKey(), days = arch ? monthDays(+mk.slice(0, 4), +mk.slice(5)) : monthDays();
     return {
-      month: monthKey(), type,
+      month: mk, type,
       days: days.map(x => ({ d: x.day, w: x.weekday, h: x.holiday ? 1 : 0 })),
-      staff: S.rosters[type].staff.filter(p => p.name).map(p => ({ g: p.group || '', n: p.name, r: p.role || '', c: days.map((x, d) => p.codes[d] || '') })),
+      staff: (arch ? arch.roster : S.rosters[type]).staff.filter(p => p.name).map(p => ({ g: p.group || '', n: p.name, r: p.role || '', c: days.map((x, d) => p.codes[d] || '') })),
       times: S.config.times || {},   // 신청 화면 캘린더 넣기용 근무 시각 {D: ['07:00','15:00'], ...}
     };
   }
@@ -1750,9 +1751,23 @@
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
     document.body.appendChild(el);
+    // 지난달 보관본 (④ 시작 때 남긴 마지막 판): 다음 달로 넘어간 뒤 공지를 깜빡한 경우
+    const pk = prevMk(), pm = +pk.slice(5) + '월';
+    let arch = null, archRows = [], curRows = [];
+    try {
+      const a = {}; for (const t of TYPES) { const r = await store.load('archive:' + pk + ':' + t); if (r && r.value && r.value.staff && r.value.staff.some(p => p.name)) a[t] = { roster: r.value, at: r.at }; }
+      if (Object.keys(a).length) arch = a;
+    } catch (e) { arch = null; }
     const draw = async () => {
       let rows = [], err = '';
       try { rows = await store.noticeGet(mk); } catch (e) { err = /roster_notice|relation|schema/i.test(String(e.message)) ? '공지 표가 아직 없습니다. roster_notice.sql을 먼저 돌려 주세요.' : e.message; }
+      curRows = rows;
+      if (arch) { try { archRows = await store.noticeGet(pk); } catch (e) { archRows = []; } }
+      const ast = t => { const r = archRows.find(x => x.type === t); return r ? '<b style="color:#2e7d32">공지 중</b> · ' + when(r.at) : '<span class="note">공지 안 함</span>'; };
+      const archHtml = !arch ? '' : '<div style="margin-top:14px;padding:10px;border:1.5px dashed #f3c6d6;border-radius:10px;background:#fff7fa">' +
+        '<b>📦 ' + pm + ' 마지막 판 (보관본)</b><div class="note" style="margin:2px 0 6px">' + mkLabel(mk) + ' 근무표를 시작할 때 저장해 둔 ' + pm + ' 표입니다. 공지를 깜빡했다면 이것으로 공지하세요. ' + mkLabel(mk) + ' 작업은 그대로예요.</div>' +
+        TYPES.filter(t => arch[t]).map(t => '<div style="margin:3px 0"><b style="display:inline-block;min-width:28px">' + t + '</b> ' + ast(t) + ' <span class="note">· 저장 ' + when(arch[t].at) + '</span></div>').join('') +
+        '<div class="bar" style="margin:8px 0 0;justify-content:flex-end"><button class="primary" data-b="pubArch">📢 ' + pm + ' 보관본으로 공지</button></div></div>';
       const st = t => { const r = rows.find(x => x.type === t); return r ? '<b style="color:#2e7d32">공지 중</b> · ' + when(r.at) + (r.by ? ' · ' + esc(r.by) : '') : '<span class="note">공지 안 함</span>'; };
       el.innerHTML = '<div class="box" style="text-align:left;width:min(460px,94vw)">' +
         '<h2 style="margin:0 0 6px;font-size:16px">📢 ' + ym + ' 근무표 공지하기</h2>' +
@@ -1763,13 +1778,25 @@
         '<div class="bar" style="margin:14px 0 0;justify-content:flex-end;flex-wrap:wrap">' +
         '<button data-b="close">닫기</button>' +
         (rows.length ? '<button data-b="link">링크 복사</button><button data-b="del">공지 내리기</button>' : '') +
-        '<button class="primary" data-b="pub"' + (err ? ' disabled' : '') + '>📢 지금 표로 공지</button></div></div>';
+        '<button class="primary" data-b="pub"' + (err ? ' disabled' : '') + '>📢 지금 표로 공지</button></div>' + (err ? '' : archHtml) + '</div>';
     };
     el.addEventListener('click', async e => {
       const b = e.target.closest('button[data-b]'); if (!b) return;
       const act = b.dataset.b;
       if (act === 'close') { el.remove(); return; }
       if (act === 'link') { copyText(noticeLink(), '최신 근무표 링크를 복사했습니다.'); return; }
+      if (act === 'pubArch') {
+        const ts = TYPES.filter(t => arch && arch[t]);
+        const later = curRows.length ? '\n\n※ ' + ym + ' 근무표가 이미 공지되어 있어서, 신청 화면에는 계속 ' + ym + '이 먼저 보입니다.' : '\n\n' + ym + '을 공지하기 전까지 신청 화면 [📅 근무표]에는 ' + pm + ' 표가 보입니다.';
+        if (!confirm(pm + ' ' + ts.join('·') + ' 근무표를 보관본(마지막 판)으로 공지할까요?' + later)) return;
+        busy('공지하는 중…');
+        try {
+          for (const t of ts) await store.noticeSet(pk, t, noticeData(t, { mk: pk, roster: arch[t].roster }), S.user);
+          log(ts[0], pm + ' ' + ts.join('·') + ' 근무표 공지 (보관본)');
+          toast(pm + ' 근무표를 공지했습니다.');
+        } catch (err) { $('#ntErr').textContent = '공지하지 못했습니다: ' + err.message; return; } finally { idle(); }
+        await draw(); return;
+      }
       const ts = [...el.querySelectorAll('input[data-t]:checked')].map(x => x.dataset.t);
       if (!ts.length) { $('#ntErr').textContent = 'RN·AN 중 하나 이상 골라 주세요.'; return; }
       if (act === 'pub') {
