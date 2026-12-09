@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-2';
+  const APP_VER = '12.10-3';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -291,6 +291,7 @@
     }));
     const prefs = [];
     (S.wishes || []).forEach(w => {
+      if (w.miss) return;   // 미반영으로 정한 원티드는 자동 편성이 지키지 않음
       const name = w.name && findStaffName(staff, String(w.name).trim());
       const d = parseInt(w.day, 10) - 1;
       const code = String(w.code || '').trim() === '오프' ? '휴' : String(w.code || '').trim();
@@ -817,7 +818,7 @@
   }
 
   // ---------------------------------------------------------------- 버튼
-  const EDIT_ACTS = ['staff', 'addWish', 'delWish', 'addRule', 'delRule', 'addHoliday', 'delHoliday', 'inboxAdd', 'inboxAll', 'todoWishIn', 'todoWishUndo'];
+  const EDIT_ACTS = ['staff', 'addWish', 'delWish', 'addRule', 'delRule', 'addHoliday', 'delHoliday', 'inboxAdd', 'inboxAll', 'todoWishIn', 'todoWishUndo', 'wishSend', 'wishUnsend', 'decLow', 'decUndo'];
   async function onAction(act, el) {
     const type = el.dataset.type;
     if (EDIT_ACTS.indexOf(act) >= 0 && !editAsked) await beforeEdit();
@@ -860,7 +861,11 @@
     else if (act === 'inboxMonth') { S.inboxMonth = el.dataset.m; S.inboxPicked = true; render(); }
     else if (act === 'inboxReload') loadInbox();
     else if (act === 'wishReset') wishReset();
-    else if (act === 'wishText') wishTextRead();
+    else if (act === 'wishText') wishTextRead(el.dataset.only === '1');
+    else if (act === 'wishTextSkip') { const src = S.dec ? S.dec.inbox : []; await friMark(wishTexts(src), 0, 0); log('wishes', 'Friday: 바뀐 3순위 글은 안 읽고 둠'); render(); }
+    else if (act === 'wishSend') wishSend(false);
+    else if (act === 'wishUnsend') wishUnsend();
+    else if (/^dec[A-Z]/.test(act)) decAction(act, el);
     else if (act === 'msgDone' || act === 'msgDel' || act === 'msgAll') msgAct(act, el.dataset.id, el.dataset.v);
     else if (/^chat(All|Reload|Send|Hide|Del|Block|Unblock)$/.test(act)) chatAct(act, el.dataset.id, el.dataset.v, el);
     else if (act === 'wishUndo') wishUndo(el.dataset.key);
@@ -912,7 +917,7 @@
     const ro = S.rosters[type], days = monthDays();
     let n = 0;
     (S.wishes || []).forEach(w => {
-      if (w.kind !== '희망') return;
+      if (w.kind !== '희망' || w.miss) return;   // 미반영으로 정한 원티드는 넣지 않음 (⑤ 원티드 결정하기)
       const code0 = String(w.code || '').trim() === '오프' ? '휴' : String(w.code || '').trim();
       const d = parseInt(w.day, 10) - 1, rank = parseInt(w.rank, 10) || 0;
       if (!code0 || code0.indexOf(',') >= 0 || isNaN(d) || d < 0 || d >= days.length || !isPinned(code0, rank)) return;
@@ -2016,18 +2021,28 @@
     } finally { idle(); }
   }
   // ---------- Friday가 3순위 자유 글 읽기: 사람마다 마지막에 낸 글 → 날짜별 원티드 미리 보기 → 고른 것만 표에 넣기 ----------
-  function wishTexts() {
+  function wishTexts(src) {
     const last = {};
-    (S.inbox || []).forEach(x => { const k = String(x.name).trim(); if (!last[k] || last[k].at < x.at) last[k] = x; });
+    (src || S.inbox || []).forEach(x => { const k = String(x.name).trim(); if (!last[k] || last[k].at < x.at) last[k] = x; });
     const staff = staffAll();
     return Object.values(last).map(x => {
       const t = (x.items || []).filter(it => it.kind === '글' && it.note).map(it => it.note).join(' / ');
       return t ? { name: findStaffName(staff, String(x.name).trim()) || String(x.name).trim(), text: t.replace(/[\r\n\t]+/g, ' ') } : null;
     }).filter(Boolean);
   }
-  async function wishTextRead() {
-    const list = wishTexts();
-    if (!list.length) { toast('3순위 글을 쓴 사람이 없습니다.'); return; }
+  // 읽은 글은 'wishtext:달'에 남김 → 같은 글을 두 번 읽지 않음 (토큰 아낌). onlyChanged = 읽은 뒤 새로 쓰거나 바뀐 사람만
+  async function friMark(texts, n, krw) {
+    const mk = monthKey(), F = (S.dec && S.dec.mk === mk && S.dec.fri) || {};
+    const read = Object.assign({}, F.read || {}); texts.forEach(x => { read[x.name] = x.text; });
+    const v = { at: new Date().toISOString(), by: S.user, read, n: (F.n || 0) + (n || 0), krw: (F.krw || 0) + (krw || 0) };
+    try { const r = await store.load('wishtext:' + mk).catch(() => null); await store.save('wishtext:' + mk, v, r ? r.at : null, S.user); } catch (e) { toast('읽음 표시를 저장하지 못했습니다: ' + e.message); }
+    if (S.dec && S.dec.mk === mk) S.dec.fri = v;
+  }
+  async function wishTextRead(onlyChanged) {
+    const src = S.dec && S.dec.mk === monthKey() ? S.dec.inbox : S.inbox;
+    const read = (S.dec && S.dec.fri && S.dec.fri.read) || {};
+    const list = wishTexts(src).filter(x => !onlyChanged || read[x.name] !== x.text);
+    if (!list.length) { toast('새로 읽을 3순위 글이 없습니다.'); return; }
     busy('Friday가 3순위 글을 읽고 있습니다…', list.length + '명', { key: 'wishtext', sec: 20 });
     let data;
     try {
@@ -2043,6 +2058,8 @@
     const plan = data.plan || {}, n = monthDays().length, staff = staffAll();
     const items = (plan.items || []).filter(it => it && it.name && Number(it.day) >= 1 && Number(it.day) <= n && it.code)
       .map(it => ({ name: findStaffName(staff, String(it.name).trim()) || String(it.name).trim(), day: Number(it.day), kind: it.kind === '금지' ? '금지' : '희망', code: String(it.code), note: String(it.note || '') }));
+    await friMark(list, items.length, data.usage ? Number(data.usage.krw) || 0 : 0);
+    if (S.tab === 'wish' || S.tab === 'todo') { const b = $('#decide'); if (b && S.dec) b.innerHTML = decideHtml(); }
     const dup = it => S.wishes.some(w => w.name === it.name && Number(w.day) === it.day && w.kind === it.kind && String(w.code) === it.code);
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
@@ -2061,12 +2078,14 @@
     el.addEventListener('click', e => {
       const b = e.target.closest('button[data-b]'); if (!b) return;
       if (b.dataset.b === 'ok') {
-        let k = 0;
+        let k = 0; const cleared = new Set();
         el.querySelectorAll('input[data-i]:checked').forEach(c => {
           const it = items[+c.dataset.i], r = +el.querySelector('select[data-r="' + c.dataset.i + '"]').value || 3;
-          S.wishes.push({ name: it.name, day: it.day, kind: it.kind, code: it.code, rank: r, note: '3순위 글' + (it.note ? ': ' + it.note : '') }); k++;
+          // 같은 사람이 글을 고쳐 다시 읽은 경우: 예전 글에서 나온 줄은 빼고 바꿈
+          if (!cleared.has(it.name)) { cleared.add(it.name); for (let j = S.wishes.length - 1; j >= 0; j--) { const w = S.wishes[j]; if (w.name === it.name && w.txt && !w.miss) { if (sentRec()) unpinWish(w); S.wishes.splice(j, 1); } } }
+          S.wishes.push({ id: newWid(), name: it.name, day: it.day, kind: it.kind, code: it.code, rank: r, note: '3순위 글' + (it.note ? ': ' + it.note : ''), txt: true, at: new Date().toISOString() }); k++;
         });
-        if (k) { log('wishes', 'Friday 3순위 글에서 원티드 ' + k + '건 넣음'); markDirty('wishes'); const pin = pinAll(); render(); toast('원티드 ' + k + '건을 표에 넣었습니다.' + (pin ? ' (휴가 등 ' + pin + '칸은 근무표에 바로 넣음)' : '')); }
+        if (k) { log('wishes', 'Friday 3순위 글에서 원티드 ' + k + '건 넣음'); markDirty('wishes'); const pin = sentRec() ? pinAll() : 0; render(); toast('원티드 ' + k + '건을 표에 넣었습니다.' + (pin ? ' (휴가 등 ' + pin + '칸은 근무표에 바로 넣음)' : '')); }
       }
       el.remove();
     });
@@ -2087,10 +2106,9 @@
     const left = list.filter(x => !x.done).length;
     const names = {}; list.forEach(x => { names[x.name] = (names[x.name] || 0) + 1; });
     let h = '<div class="bar" style="margin-top:6px"><b>받은 원티드 ' + list.length + '건</b><span class="note">(아직 안 넣은 것 ' + left + '건)</span><span class="sp"></span>' +
-      '<button data-act="inboxReload">새로 받은 것 보기</button>' +
-      (isCur && isAdmin() && wishTexts().length ? '<button data-act="wishText" title="사람들이 3순위 칸에 쓴 글을 Friday가 날짜별 원티드로 정리합니다 (크레딧 조금 씀)">🤖 Friday가 3순위 글 읽기 (' + wishTexts().length + '명)</button>' : '') +
-      (isCur && left ? '<button class="primary" data-act="inboxAll">안 넣은 것 모두 아래 표에 넣기</button>' : '') + '</div>';
-    if (!isCur && list.length) h += '<p class="note">' + mkLabel(mk) + ' 원티드는 잘 쌓이고 있습니다. [다음 달 준비] ④에서 새 근무표를 시작한 뒤 아래 표에 넣을 수 있습니다.</p>';
+      '<button data-act="inboxReload">새로 받은 것 보기</button></div>' +
+      (isCur ? '<p class="note">받은 원티드는 위 <b>✅ 원티드 결정하기</b>에 저절로 들어갑니다 (사람마다 마지막에 낸 것). 3순위 글은 거기서 Friday로 읽습니다.</p>' : '');
+    if (!isCur && list.length) h += '<p class="note">' + mkLabel(mk) + ' 원티드는 잘 쌓이고 있습니다. [다음 달 준비] ④에서 새 근무표를 시작하면 ⑤ 원티드 결정하기에 저절로 들어갑니다.</p>';
     if (!list.length) h += '<p class="note">아직 받은 원티드가 없습니다.</p>';
     else h += '<table class="list"><thead><tr><th style="width:110px">받은 시각</th><th style="width:170px">이름</th><th>원티드</th><th style="width:150px"></th></tr></thead><tbody>' +
       list.map(x => {
@@ -2146,7 +2164,7 @@
       log('wishes', '받은 원티드 넣기: ' + name + ' ' + (x.items || []).length + '건');
     }
     markDirty('wishes');
-    const pin = pinAll();
+    const pin = sentRec() ? pinAll() : 0;   // 근무표에 넣기는 ⑤ 원티드 결정하기에서
     render();
     toast('원티드 ' + n + '건을 표에 넣었습니다' + (replaced ? ' (다시 낸 사람의 예전 줄 ' + replaced + '개는 뺐습니다)' : '') +
       (pin ? '. 꼭 지킬 원티드 ' + pin + '칸은 RN·AN 근무표에 바로 넣었습니다 (색 글씨)' : '') + '. 나머지는 자동 편성 때 맞춥니다.');
@@ -2156,6 +2174,400 @@
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(() => toast(done), fallback); else fallback();
   }
 
+  // ---------------------------------------------------------------- ⑤ 원티드 결정하기
+  // 받은 원티드(사람마다 마지막에 낸 것)는 화면을 열면 저절로 원티드 표에 들어옴 (근무표 칸은 아직 안 건드림)
+  // 넘치는 날 = 자동 편성 전 검사(core.js resolveConflicts)가 뺄 원티드가 있는 날. 그날만 반영/미반영을 정하고 [RN·AN 근무표에 넣기]
+  // ⭐ 할 일 ⑤와 [원티드] 탭이 같은 화면(decideCard)을 씀
+  const wCode = w => { const c = String(w.code || '').trim(); return c === '오프' ? '휴' : c; };
+  const wLabel = (c, kind) => (kind === '금지' ? c + ' 빼기' : ({ 휴: '휴무', 정: '정기휴가', 교: '교육', 청: '청원휴가' }[c] || c));
+  const wIsText = w => !!w.txt || /^3순위 글/.test(String(w.note || ''));
+  const newWid = () => 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  function wishOwner(w) {
+    const nm = String(w.name || '').trim(); if (!nm) return null;
+    for (const t of TYPES) { const full = S.rosters[t] && findStaffName(S.rosters[t].staff, nm); if (full) return { t, name: full }; }
+    return null;
+  }
+  // 자동 편성 전 검사: 원티드로 넣은 칸(색 글씨)·자동 편성 칸은 비우고, 직접 넣은 칸 + 미반영 아닌 원티드로 core.js와 같은 판단을 함
+  function wishCheck(type) {
+    const input = buildInput(type), ro = S.rosters[type], n = input.days.length;
+    input.staff.forEach((p, k) => { const m = (ro.staff[k] && ro.staff[k].meta) || []; p.codes = p.codes.map((c, d) => /^[123a]$/.test(String(m[d] || '')) ? '' : c); });
+    const wants = {}, hist = {};
+    S.wishes.forEach((w, i) => {
+      if (w.miss || w.kind !== '희망') return;
+      const o = wishOwner(w); if (!o || o.t !== type) return;
+      const c0 = wCode(w), d = parseInt(w.day, 10) - 1, r = parseInt(w.rank, 10) || 3;
+      if (!c0 || c0.indexOf(',') >= 0 || isNaN(d) || d < 0 || d >= n) return;
+      const x = wants[o.name] || (wants[o.name] = { codes: Array(n).fill(''), ranks: Array(n).fill(0), time: i });
+      if (!x.codes[d] || r < x.ranks[d]) { x.codes[d] = codeForDay(c0, input.days[d].holiday); x.ranks[d] = r; }
+      hist[o.name] = missCount(o.name);
+    });
+    let cuts = []; try { cuts = resolveConflicts(input, wants, hist); } catch (e) { cuts = []; }
+    return { type, input, wants, cuts, hot: Array.from(new Set(cuts.map(c => c.d))).sort((a, b) => a - b) };
+  }
+  // 그날 숫자: 실습 뺀 인원, 이미 근무표에 적힌 쉬는 칸, 근무 서야 할 사람([설정] 필요 인원), 쉬는 원티드
+  function dayInfo(C, d) {
+    const input = C.input, need = shiftNeeds(input, d), crew = input.staff.filter(p => p.group !== '실습');
+    const fixedOff = crew.filter(p => p.codes[d] && !isWork(p.codes[d]));
+    const want = p => C.wants[p.name] && C.wants[p.name].codes[d];
+    const offReq = crew.filter(p => !p.codes[d] && want(p) && !shiftLab(want(p)));
+    const work = need.D + need.E + need.N;
+    return { need, crew: crew.length, fixedOff, offReq, work, seats: Math.max(0, crew.length - fixedOff.length - work), holiday: input.days[d].holiday };
+  }
+  const cutWishIdx = (C, cut) => S.wishes.findIndex(w => !w.miss && w.kind === '희망' && Number(w.day) === cut.d + 1 && (wishOwner(w) || {}).name === cut.name && (wishOwner(w) || {}).t === C.type);
+  // 넣은 기록: 다음 달 준비가 끝난 달이면 할 일(P.after.wish)에, 아니면 이 창에만
+  function sentRec() {
+    const P = S.prep, mk = monthKey();
+    if (P && P.month === mk && P.done) return (P.after && P.after.wish) || null;
+    return S.wishSent && S.wishSent.mk === mk ? S.wishSent : null;
+  }
+  function setSent(v) {
+    const P = S.prep, mk = monthKey();
+    if (P && P.month === mk && P.done) { P.after = Object.assign({}, P.after, { wish: v }); markDirty('prep'); }
+    else S.wishSent = v ? Object.assign({ mk }, v) : null;
+  }
+  // 받은 원티드 → 원티드 표 (사람마다 마지막에 낸 것만. 다시 낸 사람은 예전 줄을 빼고 바꿈). 근무표 칸은 건드리지 않음
+  async function wishSync(list) {
+    const staff = staffAll(), last = {};
+    list.forEach(x => { const k = String(x.name).trim(); if (!last[k] || String(last[k].at) < String(x.at)) last[k] = x; });
+    const fresh = Object.values(last).filter(x => !x.done), old = list.filter(x => !x.done && last[String(x.name).trim()] !== x);
+    if (!fresh.length && !old.length) return 0;
+    const now = new Date().toISOString();
+    let n = 0, ppl = 0;
+    for (const x of fresh) {
+      if (S.wishes.some(w => String(w.src) === String(x.id))) { try { await store.inboxDone(x.id, S.user); x.done = true; } catch (e) { /* 다음에 */ } continue; }
+      const name = findStaffName(staff, String(x.name).trim()) || String(x.name).trim();
+      const oldIds = list.filter(r => r !== x && String(r.name).trim() === String(x.name).trim()).map(r => String(r.id));
+      for (let j = S.wishes.length - 1; j >= 0; j--) { const w = S.wishes[j]; if (!w.miss && w.src && oldIds.indexOf(String(w.src)) >= 0) S.wishes.splice(j, 1); }
+      (x.items || []).forEach(it => {
+        if (it.kind === '글' || !Number(it.day)) return;
+        S.wishes.push({ id: newWid(), name, day: Number(it.day), kind: it.kind === '금지' ? '금지' : '희망', code: String(it.code || ''), rank: Number(it.rank) || 3, note: it.note || x.memo || '', src: x.id, at: now });
+        n++;
+      });
+      ppl++;
+      try { await store.inboxDone(x.id, S.user); x.done = true; } catch (e) { /* 다음에 다시 */ }
+    }
+    for (const x of old) { try { await store.inboxDone(x.id, S.user); x.done = true; } catch (e) { /* 무시 */ } }
+    if (ppl) { markDirty('wishes'); log('wishes', '받은 원티드 저절로 정리: ' + ppl + '명 ' + n + '건'); }
+    return ppl;
+  }
+  function decideCard() {
+    const mk = monthKey();
+    if (!S.dec || S.dec.mk !== mk || Date.now() - S.dec.t > 60000) setTimeout(loadDecide, 0);
+    return decCss() + '<div class="card dc" id="decide">' + (S.dec && S.dec.mk === mk ? decideHtml() : '<h2>✅ 원티드 결정하기</h2><p class="note">받은 원티드를 정리하는 중…</p>') + '</div>';
+  }
+  async function loadDecide() {
+    const mk = monthKey();
+    if (S.decLoading) return; S.decLoading = true;
+    let list = null, fri = null;
+    try { list = await store.inbox(mk); } catch (e) { list = null; }
+    try { const r = await store.load('wishtext:' + mk); fri = r && r.value || null; } catch (e) { fri = null; }
+    S.decLoading = false;
+    if (monthKey() !== mk) return;
+    S.dec = { mk, t: Date.now(), inbox: list || [], err: list ? '' : '받은 원티드를 불러오지 못했습니다', fri };
+    const added = canPrep() && list ? await wishSync(list) : 0;
+    if (S.tab !== 'wish' && S.tab !== 'todo') return;
+    if (added) render(); else { const b = $('#decide'); if (b) b.innerHTML = decideHtml(); }
+  }
+  function decCss() {
+    return '<style>' +
+      '.dc h2{display:flex;gap:8px;align-items:center;flex-wrap:wrap}' +
+      '.dc-steps{display:flex;gap:4px;margin:4px 0 10px}.dc-steps div{flex:1;text-align:center;font-size:12px;padding:6px 2px;border-radius:8px;background:#f4eef1;color:#8a6b78;line-height:1.25}' +
+      '.dc-steps b{display:block;font-size:15px}.dc-steps .on{background:var(--accent);color:#fff}.dc-steps .dn{background:var(--head);color:var(--accent-d)}' +
+      '.dc-bub{background:var(--head);border-radius:14px;padding:9px 12px;font-size:15px;margin-bottom:8px}.dc-bub.warn{background:#ffecec}.dc-bub.good{background:#e8f5e9}' +
+      '.dc-stat{display:flex;gap:6px;margin:8px 0}.dc-stat div{flex:1;background:#fff7fa;border:1px solid var(--line);border-radius:10px;padding:5px;text-align:center;font-size:12px;color:#8a6b78;line-height:1.3}' +
+      '.dc-stat b{display:block;font-size:19px;color:var(--accent-d)}' +
+      '.dc-fri{margin:6px 0;padding:8px 12px;border-radius:10px;background:linear-gradient(90deg,#161a33,#3a2048);color:#fff;font-size:14px}' +
+      '.dc-fri b.f{color:#ff8fb1;font:600 15px Georgia,serif}.dc-fri.done{background:#e8f5e9;color:#1b5e20}.dc-fri.done b.f{color:#2e7d32}' +
+      '.dc-fri.chg{background:#fff3cd;color:#7a4b00}.dc-fri.chg b.f{color:#c2336a}.dc-fri button{margin-top:6px}' +
+      '.dc-seg{display:flex;background:#f4eef1;border-radius:10px;padding:3px;margin:10px 0 8px}.dc-seg button{flex:1;border:0;background:transparent;font-weight:700;color:#8a6b78;padding:8px}' +
+      '.dc-seg button.on{background:#fff;color:var(--accent-d);box-shadow:0 1px 3px rgba(0,0,0,.08)}.dc-seg .bd{display:inline-block;min-width:18px;border-radius:9px;background:#c62828;color:#fff;font-size:11px;padding:0 5px;margin-left:3px}' +
+      '.dc-strip{display:grid;grid-template-columns:repeat(16,1fr);gap:2px;margin:4px 0 2px}' +
+      '.dc-strip div{height:34px;border-radius:5px;background:#f6f1f3;font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;cursor:pointer}' +
+      '.dc-strip small{font-size:9px;color:#8a6b78}.dc-strip .h{background:#ffcdd2;font-weight:700;color:#b71c1c}.dc-strip .h small{color:#b71c1c}' +
+      '.dc-strip .hol{color:#c62828}.dc-strip .pk{outline:2px solid var(--accent)}' +
+      '.dc-key{font-size:12px;color:#8a6b78;margin:4px 0 6px}.dc-key i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:3px;background:#ffcdd2}' +
+      '.dc-hot{border:2px solid #ef9a9a;background:#fff8f8;border-radius:10px;padding:8px 10px;margin:8px 0}.dc-hot h3{margin:0 0 4px;font-size:15px;color:#b71c1c}' +
+      '.dc-hot.ok{border-color:#a5d6a7;background:#f3fbf4}.dc-hot.ok h3{color:#2e7d32}' +
+      '.dc-sug{font-size:13px;background:#fff;border-radius:8px;padding:6px 8px;margin-top:6px;border:1px dashed #ef9a9a}' +
+      '.dc-rule{margin-top:6px;background:#fff;border:1px solid #f1d0d0;border-radius:8px;padding:5px 8px;font-size:13px}.dc-rule summary{color:#8a3a3a;font-weight:700;cursor:pointer}' +
+      '.dc-rule table{border-collapse:collapse;width:100%;margin-top:4px}.dc-rule td{border-top:1px solid #f6e3e3;padding:3px 4px;vertical-align:top}' +
+      '.dc-rule td:first-child{width:96px;color:#8a6b78}.dc-rule tr.sum td{background:#f3fbf4}.dc-rule tr.bad td{background:#ffecec;color:#b71c1c}' +
+      '.dc-grp{margin:10px 0 2px;font-size:13px;font-weight:700;color:var(--accent-d);border-bottom:2px solid #f3c6d6;padding-bottom:2px}' +
+      '.dc-per{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid #f6dde7;align-items:flex-start}' +
+      '.dc-per .nm{width:84px;flex:none;font-weight:700;font-size:14px;line-height:1.25;word-break:keep-all}.dc-per .nm small{display:block;font-weight:400;color:#8a6b78;font-size:11px}' +
+      '.dc-per .nm .ms{color:#b26a00}.dc-chips{display:flex;flex-wrap:wrap;gap:5px;flex:1;min-width:0}' +
+      '.cs{display:inline-flex;align-items:baseline;gap:3px;border:1px solid #d9cdd3;border-radius:9px;padding:3px 9px;font-size:14px;background:#fff;color:#3a2530;cursor:pointer;white-space:nowrap}' +
+      '.cs small{font-size:11px;color:#8a6b78}.cs small.nw{color:#fff;background:var(--accent);border-radius:6px;padding:0 4px}' +
+      '.cs.hot{background:#ffe3e6;border-color:#e57373;color:#b71c1c}.cs.no{background:#eee;border-color:#cfcfcf;color:#9e9e9e}.cs.no b{text-decoration:line-through}' +
+      '.cs em{font-style:normal;font-size:11px;font-weight:700;color:#fff;background:#9e9e9e;border-radius:6px;padding:0 4px}.cs.dim{opacity:.25}' +
+      '.dc-lg{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}.dc-lg .cs{font-size:12px;cursor:default}' +
+      '.dc-send{position:sticky;bottom:0;background:linear-gradient(rgba(255,255,255,0),#fff 30%);padding:14px 0 4px;margin-top:4px}' +
+      '.dc-send button.big{width:100%;font-size:18px;padding:13px;border-radius:12px;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}' +
+      '.dc-send .un{width:100%;margin-top:6px}' +
+      '.dc-sheet{position:fixed;left:0;right:0;bottom:0;z-index:70;background:#fff;border-top:3px solid var(--accent);border-radius:16px 16px 0 0;padding:14px 16px 18px;box-shadow:0 -6px 20px rgba(0,0,0,.15);max-width:760px;margin:0 auto;max-height:85vh;overflow:auto}' +
+      '.dc-sheet.warn{border-top-color:#c62828}.dc-sheet h3{margin:0 0 6px;font-size:16px}.dc-sheet .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.dc-sheet .row button{flex:1 1 40%;padding:11px}' +
+      '.dc-sheet textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;margin-top:6px;box-sizing:border-box}' +
+      '.dc-sheet .ed{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center}.dc-sheet .ed input,.dc-sheet .ed select{width:auto;max-width:110px}' +
+      '.dc-fold>summary{cursor:pointer}</style>';
+  }
+  function friBox() {
+    const D = S.dec, texts = wishTexts(D.inbox); if (!texts.length) return '';
+    if (!canPrep()) return '<div class="dc-fri"><b class="f">Friday</b> · 3순위를 글로 쓴 사람 ' + texts.length + '명 ' + (D.fri ? '(읽음 ✓)' : '(아직 안 읽음)') + '</div>';
+    const F = D.fri, read = (F && F.read) || {};
+    const chg = texts.filter(x => read[x.name] !== x.text);
+    const when = F ? new Date(F.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    if (!F) return '<div class="dc-fri"><b class="f">Friday</b> · 3순위를 글로 쓴 사람이 ' + texts.length + '명 있어요. 한 번만 읽으면 날짜로 바뀌어 아래에 들어가요.<br>' +
+      '<button class="primary" data-act="wishText">🤖 3순위 글 읽기 (' + texts.length + '명)</button></div>';
+    if (!chg.length) return '<div class="dc-fri done"><b class="f">Friday</b> ✓ 3순위 글 읽음 · ' + esc(when) + ' · ' + Object.keys(read).length + '명' + (F.n != null ? ' → ' + F.n + '건' : '') +
+      '<div style="font-size:12px">읽은 뒤 바뀐 글이 없어서 다시 안 눌러도 돼요. 글에서 나온 원티드는 칩에 "·글"로 보여요.</div></div>';
+    return '<div class="dc-fri chg"><b class="f">Friday</b> ⚠ <b>' + esc(when) + '에 읽은 뒤 3순위 글이 새로 들어왔거나 바뀌었어요</b>' +
+      chg.map(x => '<div style="font-size:13px;margin-top:3px">· <b>' + esc(x.name) + '</b> "' + esc(x.text) + '"</div>').join('') +
+      '<div style="font-size:13px;margin-top:4px">나머지는 이미 읽었어요. 바뀐 사람만 다시 읽을까요?</div>' +
+      '<button class="primary" data-act="wishText" data-only="1">🤖 바뀐 ' + chg.length + '명만 다시 읽기</button> <button data-act="wishTextSkip">안 읽고 두기</button></div>';
+  }
+  function ruleHtml(C, d) {
+    const I = dayInfo(C, d), n = I.need, t = C.type, cuts = C.cuts.filter(c => c.d === d);
+    const row = (a, b, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + a + '</td><td>' + b + '</td></tr>';
+    const offs = S.wishes.filter(w => !w.miss && w.kind === '희망' && Number(w.day) === d + 1 && (wishOwner(w) || {}).t === t && !shiftLab(wCode(w)) && wCode(w));
+    const day = C.input.days[d];
+    return '<details class="dc-rule"><summary>🔍 왜 못 채우나요? (규칙 보기)</summary><table>' +
+      row('이날', (d + 1) + '일 (' + WEEKDAY_KO[day.weekday] + ')' + (day.holName ? ' ' + esc(day.holName) : '') + ' → <b>' + (I.holiday ? '휴일' : '평일') + ' 기준</b>') +
+      row(t + ' 인원', I.crew + '명 <span class="note">(실습 빼고 · ' + t + ' 근무표 명단)</span>') +
+      (I.fixedOff.length ? row('이미 쉬는 칸', I.fixedOff.length + '명 <span class="note">(근무표에 직접 넣은 휴가·교육 등: ' + esc(I.fixedOff.map(p => p.name).join(', ')) + ')</span>') : '') +
+      row('근무 서야 할 사람', '낮번 ' + n.D + ' + 초번 ' + n.E + ' + 밤번 ' + n.N + ' = <b>' + I.work + '명</b> <span class="note">([설정] 필요 인원 · ' + (I.holiday ? '휴일' : '평일') + ')</span>') +
+      row('쉴 수 있는 사람', I.crew + (I.fixedOff.length ? ' − ' + I.fixedOff.length : '') + ' − ' + I.work + ' = <b>' + I.seats + '명</b>', 'sum') +
+      row('쉬려는 원티드', '<b>' + offs.length + '건</b>: ' + esc(offs.map(w => (wishOwner(w) || {}).name + '(' + wLabel(wCode(w)) + '·' + (Number(w.rank) || 3) + '순위)').join(', '))) +
+      (cuts.length ? row('자동 편성 판단', cuts.map(c => '<b>' + esc(c.reason.split(' → ')[0]) + '</b>').filter((x, i, a) => a.indexOf(x) === i).join('<br>'), 'bad') : '') +
+      '</table><div class="note" style="margin-top:4px">같이 지키는 규칙: ' + (t === 'RN' ? '선임·차선임은 초번·밤번을 안 서요. ' : '') +
+      '1·2순위 휴무와 휴가·교육은 근무표 칸에 바로 들어가서 자동 편성이 못 바꿔요. 밤번 다음 날은 쉬거나 다시 밤번이라 실제로는 더 빠듯할 수 있어요. ' +
+      '<a href="#" data-act="todoGo" data-to="rules">[규칙·예외] 전체 보기</a> · <a href="#" data-act="todoGo" data-to="settings">[설정] 필요 인원</a></div></details>';
+  }
+  function decChip(w, i, C, withName) {
+    const hot = C && !w.miss && w.kind === '희망' && C.hot.indexOf(Number(w.day) - 1) >= 0 && !shiftLab(wCode(w));
+    const cut = C && C.cuts.some(c => c.d === Number(w.day) - 1 && c.name === (wishOwner(w) || {}).name);
+    const rec = sentRec(), fresh = rec && w.at && w.at > rec.at;
+    const pick = S.decPick && S.decPick !== Number(w.day);
+    return '<span class="cs' + (w.miss ? ' no' : hot || cut ? ' hot' : '') + (pick ? ' dim' : '') + '" data-act="decChip" data-i="' + i + '">' +
+      (!w.miss && (hot || cut) ? '⚠ ' : '') + (withName ? '<b>' + esc((wishOwner(w) || {}).name || w.name) + '</b> ' : '<b>' + esc(w.day) + '일</b> ') + esc(wLabel(wCode(w), w.kind)) +
+      ' <small>' + (Number(w.rank) || 3) + '순위' + (wIsText(w) ? '·글' : '') + '</small>' + (w.miss ? ' <em>미반영</em>' : '') + (fresh ? ' <small class="nw">새로</small>' : '') + '</span>';
+  }
+  function decideHtml() {
+    const D = S.dec, rec = sentRec(), t = S.decType || 'RN', can = canPrep();
+    const C = {}; TYPES.forEach(x => { C[x] = wishCheck(x); });
+    const nHot = C.RN.hot.length + C.AN.hot.length;
+    // 넣은 뒤 새로 들어온 것 중 근무표 칸에 들어갈 것(휴가·교육, 1·2순위)만 셈 — 3순위는 자동 편성이 맞춤
+    const dd = monthDays(), inCell = w => { const o = wishOwner(w), d = Number(w.day) - 1, p = o && dd[d] && S.rosters[o.t].staff.find(s => s.name === o.name); return !!(p && p.codes[d]); };
+    const fresh = rec ? S.wishes.filter(w => w.at && w.at > rec.at && !w.miss && w.kind === '희망' && wCode(w) && isPinned(wCode(w), Number(w.rank) || 3) && !inCell(w)).length : 0;
+    // 받은 원티드 요약 (사람마다 마지막 것)
+    const all = staffAll(), last = {};
+    (D.inbox || []).forEach(x => { const k = String(x.name).trim(); if (!last[k] || String(last[k].at) < String(x.at)) last[k] = x; });
+    const got = new Set(Object.keys(last).map(k => findStaffName(all, k) || k));
+    const not = all.filter(p => p.group !== '실습' && !got.has(p.name)).map(p => p.name);
+    const steps = [['정리', '자동 ✓'], ['넘치는 날', nHot ? nHot + '일 남음' : '없음 ✓'], ['RN·AN에 넣기', rec ? '완료 ✓' : '']];
+    const cur = rec ? 3 : nHot ? 1 : 2;
+    const say = rec ? (fresh ? '근무표에 넣은 뒤 원티드가 ' + fresh + '건 새로 들어왔어요. 아래 버튼으로 이것도 넣어 주세요.' : '원티드를 RN·AN 근무표에 넣었어요. ' + (nHot ? '넘치는 날 ' + nHot + '일은 자동 편성이 순위 낮은 원티드부터 빼요.' : '규칙을 못 맞추는 날도 없어요.'))
+      : nHot ? '받은 원티드를 정리해 뒀어요. <b>빨간 날 ' + nHot + '일</b>은 쉬려는 사람이 쉴 수 있는 자리보다 많아요. 그날만 누가 쉴지 정해 주세요.'
+      : '넘치는 날은 없어요 👍 아래 버튼을 누르면 원티드가 RN·AN 근무표에 들어가요.';
+    let h = '<h2>✅ ' + esc(mkLabel(monthKey())) + ' 원티드 결정하기</h2>' +
+      '<div class="dc-steps">' + steps.map((x, k) => '<div class="' + (k < cur ? 'dn' : k === cur ? 'on' : '') + '"><b>' + (k < cur ? '✓' : k + 1) + '</b>' + x[0] + (x[1] ? '<br><small>' + x[1] + '</small>' : '') + '</div>').join('') + '</div>' +
+      '<div class="dc-bub' + (rec && !fresh ? ' good' : nHot && !rec ? ' warn' : '') + '">' + say + '</div>' +
+      (D.err ? '<p class="err">' + esc(D.err) + '</p>' : '') +
+      '<div class="dc-stat"><div><b>' + got.size + '</b>낸 사람</div><div><b>' + S.wishes.length + '</b>원티드</div><div><b>' + not.length + '</b>안 낸 사람</div></div>' +
+      (not.length ? '<details class="note"><summary style="cursor:pointer">안 낸 사람 보기</summary>' + esc(not.join(', ')) + '</details>' : '') + friBox();
+    // RN / AN
+    const Ct = C[t], days = Ct.input.days, hotSet = Ct.hot;
+    h += '<div class="dc-seg">' + TYPES.map(x => '<button data-act="decType" data-t="' + x + '"' + (x === t ? ' class="on"' : '') + '>' + x + (C[x].hot.length ? '<span class="bd">' + C[x].hot.length + '</span>' : ' ✓') + '</button>').join('') + '</div>';
+    h += '<div style="font-size:13px;font-weight:700">날짜별 쉬려는 원티드 / 쉴 수 있는 사람 <span class="note" style="font-weight:400">· 누르면 그날만 보기</span></div><div class="dc-strip">' +
+      days.map((x, d) => { const I = dayInfo(Ct, d), n = I.offReq.length;
+        return '<div class="' + (hotSet.indexOf(d) >= 0 ? 'h' : '') + (x.holiday ? ' hol' : '') + (S.decPick === d + 1 ? ' pk' : '') + '" data-act="decPick" data-d="' + (d + 1) + '">' + (d + 1) + '<small>' + (n ? n + '/' + I.seats : '') + '</small></div>'; }).join('') + '</div>' +
+      '<div class="dc-key"><i></i>빨강 = 이대로면 근무 규칙을 못 맞추는 날 (정해야 함)</div>';
+    hotSet.forEach(d => {
+      const I = dayInfo(Ct, d), cuts = Ct.cuts.filter(c => c.d === d);
+      const ws = []; S.wishes.forEach((w, i) => { if (!w.miss && w.kind === '희망' && Number(w.day) === d + 1 && (wishOwner(w) || {}).t === t) ws.push([w, i]); });
+      h += '<div class="dc-hot" id="dc-hot-' + t + '-' + (d + 1) + '"><h3>⚠ ' + (d + 1) + '일 · ' + t + ' 쉬려는 원티드 ' + I.offReq.length + '건 / 쉴 수 있는 사람 ' + I.seats + '명</h3>' +
+        '<div class="note">이대로 넣으면 이날 근무 규칙을 맞출 수 없어요. ' + cuts.length + '건을 미반영으로 하거나 날짜를 옮겨 주세요.</div>' + ruleHtml(Ct, d) +
+        '<div class="dc-chips" style="margin-top:6px">' + ws.map(([w, i]) => decChip(w, i, Ct, true)).join('') + '</div>' +
+        '<div class="dc-sug">💡 자동 편성이라면 이것부터 뺍니다: ' + cuts.map(c => '<b>' + esc(c.name) + '</b> ' + wLabel(c.code) + ' (' + (c.rank || '-') + '순위, 지난 미반영 ' + c.hist + '회)').join(', ') +
+        (can ? '<br><button data-act="decLow" data-t="' + t + '" data-d="' + d + '" style="margin-top:4px">추천대로 미반영</button>' : '') + '</div></div>';
+    });
+    if (!hotSet.length) h += '<div class="dc-hot ok"><h3>✓ ' + t + ' 넘치는 날 없음</h3></div>';
+    // 사람별 (① 명단 순서 = 근무표 명단 순서)
+    h += '<div style="font-size:13px;font-weight:700;margin-top:10px">사람별 원티드 <span class="note" style="font-weight:400">· ① 명단 순서 · 누르면 반영/미반영·고치기</span></div>' +
+      '<div class="dc-lg"><span class="cs">보통 = 반영</span><span class="cs hot">⚠ 넘치는 날</span><span class="cs no">회색 = <em>미반영</em></span></div>';
+    let g = null;
+    S.rosters[t].staff.forEach(p => {
+      if (p.group !== g) { g = p.group; h += '<div class="dc-grp">' + esc(g || '') + '</div>'; }
+      const ws = []; S.wishes.forEach((w, i) => { const o = wishOwner(w); if (o && o.t === t && o.name === p.name) ws.push([w, i]); });
+      ws.sort((a, b) => Number(a[0].day) - Number(b[0].day));
+      const mc = missCount(p.name);
+      h += '<div class="dc-per"><div class="nm">' + esc(p.name) + (p.role ? '<small>' + esc(p.role) + '</small>' : '') + (mc ? '<small class="ms">지난 미반영 ' + mc + '회</small>' : '') + '</div><div class="dc-chips">' +
+        (ws.length ? ws.map(([w, i]) => decChip(w, i, Ct)).join('') : '<span class="note">원티드 없음</span>') + '</div></div>';
+    });
+    const lost = []; S.wishes.forEach((w, i) => { if (!wishOwner(w)) lost.push([w, i]); });
+    if (lost.length) h += '<div class="dc-grp" style="color:#b26a00">명단에서 못 찾은 이름 (눌러서 고치거나 지우기)</div><div class="dc-chips">' + lost.map(([w, i]) => decChip(w, i, null, true).replace('<b>' + esc(w.name) + '</b>', '<b>' + esc(w.name || '(이름 없음)') + '</b> ' + esc(w.day) + '일')).join('') + '</div>';
+    if (S.decUndo && can) h += '<div class="bar" style="margin-top:8px"><button data-act="decUndo">↩ 방금 정한 것 되돌리기</button></div>';
+    // 근무표에 넣기 (할 일 ⑤에서는 위쪽 큰 버튼이 같은 일을 함)
+    if (can && !(S.tab === 'todo' && !rec)) {
+      h += '<div class="dc-send">' + (!rec ? '<button class="big" data-act="wishSend">원티드를 RN·AN 근무표에 넣기 →</button>' +
+          (nHot ? '<div class="note" style="text-align:center;margin-top:4px">넘치는 날 ' + nHot + '일이 남아 있어요. 누르면 한 번 더 알려 드려요.</div>' : '')
+        : (fresh ? '<button class="big" data-act="wishSend">새로 들어온 원티드 ' + fresh + '건도 근무표에 넣기 →</button>' : '<div class="note" style="text-align:center">✓ ' + esc(askWhen(rec.at)) + ' 근무표에 넣음 · 휴가·교육과 1·2순위가 색 글씨로 들어갔어요. 3순위는 자동 편성이 되도록 맞춰요.</div>') +
+          '<button class="un" data-act="wishUnsend">↩ 근무표에 넣은 원티드 빼기</button>') + '</div>';
+    }
+    return h;
+  }
+  // 근무표에 넣은 원티드 칸 하나 빼기 (그 원티드가 넣은 칸 그대로일 때만)
+  function unpinWish(w) {
+    const o = wishOwner(w), days = monthDays(), d = Number(w.day) - 1; if (!o || d < 0 || d >= days.length || w.kind !== '희망') return false;
+    const p = S.rosters[o.t].staff.find(s => s.name === o.name); if (!p) return false;
+    if (p.codes[d] === codeForDay(wCode(w), days[d].holiday) && /^[123]$/.test(String(p.meta[d] || ''))) { p.codes[d] = ''; p.meta[d] = ''; markDirty(o.t); S.check[o.t] = null; return true; }
+    return false;
+  }
+  // 넣은 뒤에 반영/미반영·고치기를 하면 근무표 칸도 맞춤
+  function syncSentCells() {
+    const rec = sentRec(); if (!rec) return;
+    S.wishes.forEach(w => { if (w.miss) unpinWish(w); });
+    const before = new Set(wishCells().map(cellKey)); pinAll();
+    const add = wishCells().filter(c => !before.has(cellKey(c)));
+    if (add.length) setSent(Object.assign({}, rec, { cells: (rec.cells || []).concat(add) }));
+  }
+  // 반영/미반영 여러 개를 한 번에 (미반영 기록 'wishmiss'에 같이 남김). list = [{ i, why }] — why가 null이면 반영
+  async function setMiss(list, quiet) {
+    const at = new Date().toISOString(), mk = monthKey(), ents = [], hits = [];
+    list.forEach(({ i, why }) => {
+      const w = S.wishes[i]; if (!w) return; w.id = w.id || newWid();
+      if (why != null) ents.push({ id: w.id, month: mk, name: (wishOwner(w) || {}).name || w.name, day: Number(w.day), kind: w.kind, code: w.code, rank: Number(w.rank) || 3, note: w.note || '', why, by: S.user, at });
+      else hits.push(w.id);
+    });
+    busy('저장 중…');
+    try {
+      await missSave(L => {
+        ents.forEach(e => { const j = L.findIndex(x => x.id === e.id); if (j >= 0) L[j] = e; else L.push(e); });
+        hits.forEach(id => { const j = L.findIndex(x => x.id === id); if (j >= 0) L.splice(j, 1); });
+      });
+    } catch (e) { toast('저장하지 못했습니다: ' + e.message); return false; } finally { idle(); }
+    const undo = [];
+    list.forEach(({ i, why }) => {
+      const w = S.wishes[i]; if (!w) return;
+      undo.push({ id: w.id, why: w.miss ? w.miss.why : null });
+      if (why != null) w.miss = { why, by: S.user, at }; else delete w.miss;
+      log('wishes', (why != null ? '원티드 미반영: ' : '원티드 반영: ') + w.name + ' ' + w.day + '일 ' + w.code + (why ? ' — ' + why : ''));
+    });
+    if (!quiet) S.decUndo = undo;
+    markDirty('wishes'); syncSentCells(); render();
+    return true;
+  }
+  async function decUndoRun() {
+    const U = S.decUndo; if (!U) return;
+    const list = U.map(u => ({ i: S.wishes.findIndex(w => w.id === u.id), why: u.why })).filter(x => x.i >= 0);
+    S.decUndo = null;
+    if (await setMiss(list, true)) toast('되돌렸습니다.');
+  }
+  function decSheet(i) {
+    const w = S.wishes[i]; if (!w) return;
+    const o = wishOwner(w), can = canPrep(), n = monthDays().length;
+    let info = '';
+    if (o) { const C = wishCheck(o.t), d = Number(w.day) - 1; if (d >= 0 && d < n) { const I = dayInfo(C, d); info = '이날 ' + o.t + ' 쉬려는 원티드 ' + I.offReq.length + '건 / 쉴 수 있는 사람 ' + I.seats + '명' + (C.hot.indexOf(d) >= 0 ? ' · <b style="color:#b71c1c">넘치는 날</b>' : ''); } }
+    const mc = o ? missCount(o.name) : 0;
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 69; el.style.alignItems = 'flex-end';
+    el.innerHTML = '<div class="dc-sheet"><h3>' + esc(o ? o.name : w.name || '(이름 없음)') + ' · ' + esc(w.day) + '일 ' + esc(wLabel(wCode(w), w.kind)) + ' · ' + (Number(w.rank) || 3) + '순위' + (wIsText(w) ? ' (3순위 글)' : '') + '</h3>' +
+      '<div class="note">' + info + (mc ? ' · 지난 미반영 ' + mc + '회' : '') + (w.note ? '<br>메모: ' + esc(w.note) : '') + (w.miss && w.miss.why ? '<br>미반영 사유: ' + esc(w.miss.why) : '') + '</div>' +
+      (can ? '<div class="row"><button data-b="hit"' + (w.miss ? '' : ' class="primary"') + '>✓ 반영</button><button data-b="miss"' + (w.miss ? ' class="primary" style="background:#c62828;border-color:#c62828"' : '') + '>✕ 미반영</button></div>' +
+        '<textarea id="dcWhy" rows="2" placeholder="미반영 사유 (예: 같은 날 쉬려는 사람이 많아 순위·지난 미반영 횟수 순으로 뺌)">' + esc(w.miss ? w.miss.why : '') + '</textarea>' +
+        '<details style="margin-top:6px"' + (o ? '' : ' open') + '><summary style="cursor:pointer"><b>날짜·코드 고치기</b></summary><div class="ed">' +
+        (o ? '' : '이름 <select id="dcName"><option value=""></option>' + allNames().map(nm => '<option>' + esc(nm) + '</option>').join('') + '</select>') +
+        '<input id="dcDay" type="number" min="1" max="' + n + '" value="' + esc(w.day) + '" style="width:64px">일 ' +
+        '<select id="dcKind"><option' + (w.kind === '희망' ? ' selected' : '') + '>희망</option><option' + (w.kind === '금지' ? ' selected' : '') + '>금지</option></select>' +
+        '<input id="dcCode" value="' + esc(w.code) + '" style="width:70px" placeholder="휴·D·정">' +
+        '<select id="dcRank">' + [1, 2, 3].map(r => '<option value="' + r + '"' + ((Number(w.rank) || 3) === r ? ' selected' : '') + '>' + r + '순위</option>').join('') + '</select>' +
+        '<button data-b="save">고친 것 저장</button><button data-b="del" class="danger">이 원티드 지우기</button></div></details>' : '') +
+      '<div class="row"><button data-b="close">닫기</button></div></div>';
+    document.body.appendChild(el);
+    el.addEventListener('click', async e => {
+      if (e.target === el) { el.remove(); return; }
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      const k = b.dataset.b;
+      if (k === 'close') { el.remove(); return; }
+      if (!editAsked) await beforeEdit();
+      if (k === 'hit') { el.remove(); if (w.miss) { await setMiss([{ i, why: null }]); toast('반영으로 했어요 · ↩ 되돌리기 가능'); } return; }
+      if (k === 'miss') { const why = ($('#dcWhy').value || '').trim() || '같은 날 쉬려는 사람이 쉴 수 있는 자리보다 많음'; el.remove(); await setMiss([{ i, why }]); toast('미반영으로 했어요 · ↩ 되돌리기 가능'); return; }
+      const sent = !!sentRec();
+      if (k === 'save') {
+        const day = Number($('#dcDay').value), code = ($('#dcCode').value || '').trim();
+        if (!day || day < 1 || day > n || !code) { toast('날짜와 코드를 넣어 주세요.'); return; }
+        if (sent) unpinWish(w);
+        const nm = $('#dcName') && $('#dcName').value; if (nm) w.name = nm;
+        const old = w.day + '일 ' + w.kind + ' ' + w.code + ' ' + w.rank + '순위';
+        w.day = day; w.code = code; w.kind = $('#dcKind').value; w.rank = Number($('#dcRank').value) || 3;
+        log('wishes', '원티드 고침: ' + w.name + ' ' + old + ' → ' + w.day + '일 ' + w.kind + ' ' + w.code + ' ' + w.rank + '순위');
+        markDirty('wishes'); if (sent) syncSentCells(); el.remove(); render(); toast('고쳤어요.');
+      } else if (k === 'del') {
+        if (!confirm((w.name || '') + ' ' + w.day + '일 ' + w.code + ' 원티드를 지울까요?')) return;
+        if (sent) unpinWish(w);
+        S.wishes.splice(i, 1); S.decUndo = null;
+        log('wishes', '원티드 삭제: ' + w.name + ' ' + w.day + '일 ' + w.kind + ' ' + w.code);
+        markDirty('wishes'); el.remove(); render(); toast('지웠어요.');
+      }
+    });
+  }
+  // [RN·AN 근무표에 넣기]: 넘치는 날이 남아 있으면 먼저 알려 줌 → [그날 정하러 가기] / [그래도 넣기]
+  async function wishSend(force) {
+    const C = TYPES.map(t => wishCheck(t)), hot = C.filter(c => c.hot.length);
+    if (hot.length && !force) {
+      const el = document.createElement('div');
+      el.className = 'overlay'; el.style.zIndex = 69; el.style.alignItems = 'flex-end';
+      el.innerHTML = '<div class="dc-sheet warn"><h3>⚠ 이대로 넣으면 근무 규칙을 맞출 수 없는 날이 있어요</h3><ul style="margin:4px 0;padding-left:18px">' +
+        hot.map(c => c.hot.map(d => { const I = dayInfo(c, d);
+          return '<li style="margin:4px 0"><b>' + c.type + ' ' + (d + 1) + '일</b>: 쉬려는 원티드 ' + I.offReq.length + '건 / 쉴 수 있는 사람 ' + I.seats + '명 → ' + c.cuts.filter(x => x.d === d).length + '건을 못 들어줌' + ruleHtml(c, d) + '</li>'; }).join('')).join('') +
+        '</ul><div class="note">그래도 넣으면 1·2순위 휴무는 근무표 칸에 그대로 들어가서, 자동 편성이 그날 인원을 못 채우고 규칙 위반으로 남을 수 있어요.</div>' +
+        '<div class="row"><button class="primary" data-b="fix">그날 정하러 가기</button><button data-b="go">그래도 넣기</button></div></div>';
+      document.body.appendChild(el);
+      el.addEventListener('click', e => {
+        if (e.target === el) { el.remove(); return; }
+        const b = e.target.closest('button[data-b]'), a = e.target.closest('[data-act]');
+        if (a) { el.remove(); return; }   // 규칙·설정 링크는 아래 onAction이 처리
+        if (!b) return;
+        el.remove();
+        if (b.dataset.b === 'fix') {
+          S.decType = hot[0].type; S.decPick = 0; render();
+          const box = $('#dc-hot-' + hot[0].type + '-' + (hot[0].hot[0] + 1)); if (box) box.scrollIntoView({ block: 'center' });
+        } else wishSend(true);
+      });
+      el.querySelectorAll('[data-act]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); onAction(a.dataset.act, a); }));
+      return;
+    }
+    const rec = sentRec(), before = new Set(wishCells().map(cellKey));
+    const n = pinAll();
+    const add = wishCells().filter(c => !before.has(cellKey(c)));
+    setSent({ by: S.user, at: new Date().toISOString(), cells: (rec && rec.cells || []).concat(add), forced: hot.length ? hot.map(c => c.type + ':' + c.hot.map(d => d + 1).join(',')).join(' ') : '' });
+    log('wishes', '원티드 결정하기: RN·AN 근무표에 넣음 (' + n + '칸' + (hot.length ? ', 넘치는 날 그대로 넣음' : '') + ')');
+    render(); window.scrollTo(0, 0);
+    toast(n ? '원티드 ' + n + '칸을 RN·AN 근무표에 넣었어요 (색 글씨).' : '근무표에 새로 넣을 칸이 없었어요 (3순위는 자동 편성이 맞춰요).');
+  }
+  async function wishUnsend() {
+    const W = sentRec(); if (!W) return;
+    const cells = W.cells || [];
+    if (!confirm('근무표에 넣은 원티드 칸 ' + cells.length + '개를 뺄까요?\n원티드 결정(반영/미반영)은 그대로 남아요.' + (hasAuto('RN') || hasAuto('AN') ? '\n(이미 자동 편성한 칸은 그대로 남습니다)' : ''))) return;
+    let k = 0;
+    cells.forEach(x => { const p = S.rosters[x.t] && S.rosters[x.t].staff.find(s => s.name === x.name); if (p && p.codes[x.d] === x.code && String(p.meta[x.d]) === String(x.meta)) { p.codes[x.d] = ''; p.meta[x.d] = ''; k++; } });
+    TYPES.forEach(t => { if (cells.some(x => x.t === t)) { markDirty(t); S.check[t] = null; } });
+    setSent(null);
+    log('wishes', '원티드 결정하기: 근무표에 넣은 원티드 칸 ' + k + '개 뺌');
+    render(); toast('근무표에서 원티드 칸 ' + k + '개를 뺐어요.');
+  }
+  async function decAction(act, el) {
+    if (act === 'decType') { S.decType = el.dataset.t; S.decPick = 0; render(); return; }
+    if (act === 'decPick') { const d = Number(el.dataset.d); S.decPick = S.decPick === d ? 0 : d; render(); return; }
+    if (act === 'decChip') { decSheet(Number(el.dataset.i)); return; }
+    if (!canPrep()) { toast('관리자가 지정한 준비 담당자만 할 수 있습니다.'); return; }
+    if (act === 'decUndo') decUndoRun();
+    else if (act === 'decLow') {
+      const C = wishCheck(el.dataset.t), d = Number(el.dataset.d);
+      const list = C.cuts.filter(c => c.d === d).map(c => ({ i: cutWishIdx(C, c), why: c.reason })).filter(x => x.i >= 0);
+      if (list.length && await setMiss(list)) toast(list.length + '건을 미반영으로 했어요 · ↩ 되돌리기 가능');
+    }
+  }
+
   function wishView() {
     const names = allNames();
     const n = monthDays().length;
@@ -2163,9 +2575,13 @@
     if (!S.missLoaded) setTimeout(loadMiss, 0);
     const staffNow = staffAll(), mk = monthKey();
     if (isAdmin()) { setTimeout(loadMsgs, 0); setTimeout(loadChat, 0); }
-    let h = (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' +
-      '<details class="card" id="wishChat"' + (S.chatOpen ? ' open' : '') + '><summary style="cursor:pointer"><b>🗨 신청 화면 채팅</b> <span class="note" id="chatSum">불러오는 중…</span></summary><div id="chatBody"></div></details>' : '') + inboxCard() + '<div class="card"><h2>' + esc(mkLabel(monthKey())) + ' 원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
-      (prepOn() ? '<p class="note" style="margin:0 0 6px">이 표는 지금 근무표(' + esc(mkLabel(monthKey())) + ')용입니다. ' + esc(mkLabel(nextMk())) + ' 원티드는 위 [받은 원티드]에 쌓이고, [다음 달 준비] ④에서 새 근무표를 시작한 뒤 [안 넣은 것 모두 아래 표에 넣기]로 옮깁니다.</p>' : '') +
+    const fold = (k, def) => (S.fold && k in S.fold ? S.fold[k] : def) ? ' open' : '';
+    let h = decideCard() +
+      '<details class="card dc-fold" data-fold="inbox"' + fold('inbox', prepOn()) + '><summary><b>📥 받은 원티드 원문 · 신청 링크</b> <span class="note">신청 링크 복사, 시간순 원문, 다음 달 원티드</span></summary>' +
+      inboxCard().replace(/^<div class="card"><h2>원티드 받기<\/h2>/, '<div style="margin-top:8px">') +
+      '</details><details class="card dc-fold" data-fold="table"' + fold('table', false) + '><summary><b>📋 원티드 전체 목록 (표로 직접 고치기)</b> <span class="note">' + S.wishes.length + '줄 · 줄 추가·코드 바꾸기</span></summary>' +
+      '<h2 style="margin-top:8px">' + esc(mkLabel(monthKey())) + ' 원티드 전체 목록 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
+      (prepOn() ? '<p class="note" style="margin:0 0 6px">이 목록은 지금 근무표(' + esc(mkLabel(monthKey())) + ')용입니다. ' + esc(mkLabel(nextMk())) + ' 원티드는 [받은 원티드 원문]에 쌓이고, [다음 달 준비] ④에서 새 근무표를 시작하면 ⑤ 원티드 결정하기에 저절로 들어옵니다.</p>' : '') +
       '<p class="note">자동 편성을 누르면 <b>휴가·교육·인사(정·청·교 등)는 순위와 상관없이, 휴무·근무는 1·2순위만</b> 빈 칸에 먼저 넣고(순위 색 글씨) 나머지를 짭니다. 3순위 휴무·근무는 되도록 맞춥니다.<br>' +
       '희망 = 그날 이 근무였으면, 금지 = 그날 이 근무는 빼 달라. 코드는 D·E·N·휴, 여러 개면 쉼표(예: 휴,N). 지난달까지 못 받은 횟수가 많은 사람(최대 3번)은 더 먼저 챙깁니다.</p>' +
       '<p class="note">원티드는 기본이 <b style="color:#2e7d32">반영</b>입니다. 못 들어준 것은 <b>[미반영]</b>을 눌러 사유를 남기세요 — 아래 <b>미반영 기록</b>에 사람별로 쌓여 다음에 챙길 때 봅니다. ' +
@@ -2190,8 +2606,9 @@
           : '<b style="color:#2e7d32">반영</b>' + (off ? ' <span class="lv-주의" title="지금 근무표: ' + esc(c) + '">⚠ 표와 다름</span>' : '') + ' <button data-act="wishMiss" data-i="' + i + '">미반영</button>') + '</td>' +
         '<td><button class="danger" data-act="delWish" data-i="' + i + '">삭제</button></td></tr>';
     });
-    h += '</tbody></table><div class="bar" style="margin-top:10px"><button data-act="addWish">줄 추가</button></div></div>';
-    return h + missCard();
+    h += '</tbody></table><div class="bar" style="margin-top:10px"><button data-act="addWish">줄 추가</button></div></details>';
+    return h + missCard() + (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' +
+      '<details class="card" id="wishChat"' + (S.chatOpen ? ' open' : '') + '><summary style="cursor:pointer"><b>🗨 신청 화면 채팅</b> <span class="note" id="chatSum">불러오는 중…</span></summary><div id="chatBody"></div></details>' : '');
   }
 
   // ---------- 💬 간호사 의견 (신청 화면 [담당자에게 한마디]) — 관리자만 봄 ----------
@@ -2299,7 +2716,7 @@
     const row = await store.load('wishmiss').catch(() => null);
     S.miss = row && row.value && Array.isArray(row.value.list) ? row.value.list : [];
     S.missAt = row ? row.at : null; S.missLoaded = true;
-    if (S.tab === 'wish') render();
+    if (S.tab === 'wish' || S.tab === 'todo') render();
   }
   // 저장: 다른 사람이 먼저 고쳤으면 다시 읽고 한 번 더
   async function missSave(change) {
@@ -2384,6 +2801,8 @@
         '</td></tr>').join('') + '</tbody></table></div>';
     return h;
   }
+  // 접은 칸(받은 원티드 원문·전체 목록)을 다시 그려도 펼친 채로
+  $('#view').addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.fold) (S.fold = S.fold || {})[d.dataset.fold] = d.open; }, true);
   $('#view').addEventListener('change', e => {
     const f = e.target.dataset.f; if (!f) return;
     if (S.tab === 'prep') {
@@ -2395,7 +2814,7 @@
       if (f === 'type') render();
       return;
     }
-    if (S.tab === 'wish') {
+    if (S.tab === 'wish' || (S.tab === 'todo' && e.target.closest('#wishTable'))) {
       const tr = e.target.closest('tr[data-i]'); if (!tr) return;
       const w = S.wishes[Number(tr.dataset.i)];
       w[f] = f === 'rank' || f === 'day' ? Number(e.target.value) : e.target.value.trim();
@@ -2527,7 +2946,7 @@
 
   // ---------------------------------------------------------------- ⭐ 할 일 (징검다리)
   // 지금 할 일 하나 + 큰 버튼 하나 + ↩ 되돌리기. 옆(좁은 화면은 아래)에는 그 단계의 원래 기능을 그대로 펼쳐 둠 (같은 함수를 불러 씀)
-  // ①명단 ②원티드 종합 ③(n-1)월 근무표 확인 ④시작 → 달이 바뀐 뒤 ⑤원티드 넣기 ⑥RN 편성 ⑦AN 편성 ⑧마무리
+  // ①명단 ②원티드 종합 ③(n-1)월 근무표 확인 ④시작 → 달이 바뀐 뒤 ⑤원티드 결정 ⑥RN 편성 ⑦AN 편성 ⑧마무리
   const hasAuto = t => !!(S.rosters[t] && S.rosters[t].staff.some(p => (p.meta || []).indexOf('a') >= 0));
   function todoState() {
     const P = S.prep, cur = monthKey();
@@ -2619,7 +3038,7 @@
     const T = todoState(), P = T.P, can = canPrep();
     const tk = T.ph === 'A' ? P.month : T.ph === 'none' ? nextMk() : monthKey();
     const tgt = mkLabel(tk), tm = Number(tk.slice(5)), pm = tm === 1 ? 12 : tm - 1;
-    const names = ['[' + tgt + ']<br>명단', '원티드<br>종합', pm + '월<br>근무표 확인', '시작', '원티드<br>넣기', 'RN<br>편성', 'AN<br>편성', '마무리'];
+    const names = ['[' + tgt + ']<br>명단', '원티드<br>종합', pm + '월<br>근무표 확인', '시작', '원티드<br>결정', 'RN<br>편성', 'AN<br>편성', '마무리'];
     S.todoType = T.i === 5 ? 'RN' : T.i === 6 ? 'AN' : '';
     // 한 단계 끝나면 잠깐 축하 문구
     const L = S.todoLast;
@@ -2660,14 +3079,16 @@
       un = undo('prepStep', pm + '월 확인 취소', ' data-k="prev" data-v="0"');
       tools = C.start;
     } else if (T.i === 4) {
-      say = tgt + ' 근무표가 생겼어요. 이제 모은 원티드를 넣을게요. 휴가·교육과 1·2순위는 근무표 칸에 바로 들어가요(색 글씨).';
-      btn = big('todoWishIn', '원티드 모두 넣기');
+      const nHot = S.dec && S.dec.mk === monthKey() ? TYPES.reduce((a, t) => a + wishCheck(t).hot.length, 0) : 0;
+      say = tgt + ' 근무표가 생겼어요. 받은 원티드는 옆에 정리해 뒀어요. ' + (nHot ? '빨간 날 ' + nHot + '일만 누가 쉴지 정하고 ' : '') +
+        '버튼을 누르면 휴가·교육과 1·2순위가 RN·AN 근무표 칸에 들어가요(색 글씨).';
+      btn = big('todoWishIn', '원티드를 RN·AN 근무표에 넣기');
       const U = undoInfo(); if (U && U.from) un = undo('prepUndoMonth', mkLabel(U.from) + ' 근무표로 되돌리기');
       tools = wishView();
     } else if (T.i === 5) {
       say = 'RN 근무를 자동으로 짤게요. 1분쯤 걸려요. 직접 넣은 칸(검정)과 원티드(색 글씨)는 그대로 둬요.';
       btn = big('generate', 'RN 자동 편성', ' data-type="RN"');
-      if (P.after && P.after.wish && P.after.wish.at) un = undo('todoWishUndo', '원티드 넣기 되돌리기');
+      if (P.after && P.after.wish && P.after.wish.at) un = undo('todoWishUndo', '근무표에 넣은 원티드 빼기');
       tools = rosterView('RN');
     } else if (T.i === 6) {
       say = 'RN 끝! 이번엔 AN이에요. 마음에 안 드는 RN 칸은 [RN 근무표] 탭에서 고치면 돼요.';
@@ -2734,46 +3155,15 @@
         try { await store.setDeadline(P.month, now); log('prep', mkLabel(P.month) + ' 원티드 신청 닫음 (할 일, 시작 전)'); } catch (e) { toast('신청을 닫지 못했습니다: ' + e.message); return; }
       }
       await prepAction('prepNewMonth', el);
-    } else if (act === 'todoWishIn') await todoWishIn();
-    else if (act === 'todoWishUndo') await todoWishUndo();
+    } else if (act === 'todoWishIn') await wishSend(false);
+    else if (act === 'todoWishUndo') await wishUnsend();
     else if (act === 'todoFin' || act === 'todoUnfin') {
       const on = act === 'todoFin';
       P.after = Object.assign({}, P.after, { fin: on ? { by: S.user, at: now } : null });
       log('prep', mkLabel(P.month) + ' 근무표 ' + (on ? '마무리' : '마무리 취소') + ' (할 일)'); markDirty('prep'); render();
     }
   }
-  // ⑤ 원티드 넣기: 받은 원티드를 모두 넣고, 되돌릴 수 있게 넣기 전 원티드 표·새로 들어간 칸·넣음 표시한 id를 남김
   const cellKey = c => c.t + '|' + c.name + '|' + c.d;
-  async function todoWishIn() {
-    const P = S.prep, cur = monthKey();
-    busy('받은 원티드 불러오는 중…');
-    let list;
-    try { list = await store.inbox(cur); } catch (e) { toast('받은 원티드를 불러오지 못했습니다: ' + e.message); return; } finally { idle(); }
-    S.inbox = list; S.inboxMonth = cur; S.inboxPicked = true;
-    const prev = JSON.parse(JSON.stringify(S.wishes || [])), before = new Set(wishCells().map(cellKey));
-    const left = list.filter(x => !x.done);
-    if (left.length) await inboxAllAdd(); else toast('새로 넣을 원티드가 없습니다. 다음 단계로 넘어갑니다.');
-    const ids = left.filter(x => x.done).map(x => x.id);
-    const cells = wishCells().filter(c => !before.has(cellKey(c)));
-    P.after = Object.assign({}, P.after, { wish: { by: S.user, at: new Date().toISOString(), ids, prev, cells } });
-    log('wishes', '할 일: 원티드 넣기 (받은 원티드 ' + ids.length + '건, 근무표 칸 ' + cells.length + '개)'); markDirty('prep'); render();
-  }
-  async function todoWishUndo() {
-    const P = S.prep, W = P && P.after && P.after.wish; if (!W) return;
-    const msg = '원티드 넣기를 되돌릴까요?\n· 원티드 표: 넣기 전 ' + (W.prev || []).length + '줄로\n· 근무표에 바로 들어간 원티드 칸 ' + (W.cells || []).length + '개 지움\n· 받은 원티드 ' + (W.ids || []).length + '건은 다시 "안 넣음"으로' +
-      (hasAuto('RN') || hasAuto('AN') ? '\n\n(이미 자동 편성한 칸은 그대로 남습니다)' : '');
-    if (!confirm(msg)) return;
-    busy('되돌리는 중…');
-    try {
-      for (const id of W.ids || []) { try { await store.inboxUndone(id); } catch (e) { /* 하나 실패해도 계속 */ } }
-      S.wishes = W.prev || []; markDirty('wishes');
-      (W.cells || []).forEach(x => { const p = S.rosters[x.t].staff.find(s => s.name === x.name); if (p && p.codes[x.d] === x.code && String(p.meta[x.d]) === String(x.meta)) { p.codes[x.d] = ''; p.meta[x.d] = ''; } });
-      TYPES.forEach(t => { if ((W.cells || []).some(x => x.t === t)) { markDirty(t); S.check[t] = null; } });
-      P.after = Object.assign({}, P.after, { wish: null }); markDirty('prep');
-      log('wishes', '할 일: 원티드 넣기 되돌리기');
-    } finally { idle(); }
-    S.inbox = null; render(); toast('되돌렸습니다.');
-  }
 
   // 끝난 단계는 흐리게 (마우스를 올리거나 누르면 또렷하게) — 완료 취소하면 원래 색
   function prepCss() {
