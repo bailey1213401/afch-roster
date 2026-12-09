@@ -14,7 +14,15 @@
   const AN_GROUP_LIST = ['주무관', '의무병'];
 
   // ---------------------------------------------------------------- 저장소
+  // 🧪 테스트 모드 (주소 끝 ?test=1): 실제 데이터를 복사해 이 브라우저에만 저장하고 마음껏 눌러 봄. Friday(사진·글 읽기)는 실제로 돌아감
+  const TEST = /[?&]test=1(&|$)/.test(location.search);
+  const TEST_P = 'afch-test:';
   function makeStore() {
+    const real = makeRealStore();
+    if (TEST && real) return makeLocal(TEST_P, real);
+    return real || makeLocal('afch-roster:', null);
+  }
+  function makeRealStore() {
     if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
       const sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
       sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') setTimeout(() => pwDialog(true), 0); });
@@ -133,15 +141,18 @@
         async noticeDel(month, type) { const { error } = await sb.from('roster_notice').delete().eq('month', month).eq('type', type); if (error) throw error; },
       };
     }
-    const P = 'afch-roster:';
+    return null;
+  }
+  function makeLocal(P, real) {
     const get = k => { try { return JSON.parse(localStorage.getItem(P + k)); } catch (e) { return null; } };
     const put = (k, v) => { try { localStorage.setItem(P + k, JSON.stringify(v)); } catch (e) { alert('브라우저에 저장하지 못했습니다: ' + e.message); } };
     return {
       local: true,
+      test: !!real, real, sb: real ? real.sb : undefined,   // 테스트 모드: 저장은 이 브라우저, Friday 호출·로그인은 실제 계정
       async setPassword() { throw new Error('시험 모드에는 비밀번호가 없습니다'); },
       async resetMail() { throw new Error('시험 모드에는 비밀번호가 없습니다'); },
-      async session() { return { user: { email: '시험 모드' } }; },
-      async login() {}, async logout() {},
+      async session() { return real ? real.session() : { user: { email: '시험 모드' } }; },
+      async login(email, pw) { if (real) await real.login(email, pw); }, async logout() {},
       async load(key) { return get(key); },
       async save(key, value) { const at = new Date().toISOString(); put(key, { value, at }); return at; },
       async log(by, key, note) { const l = get('__log') || []; l.unshift({ at: new Date().toISOString(), by, key, note }); put('__log', l.slice(0, 500)); },
@@ -783,6 +794,12 @@
       copyText(wishMsg(mk), pub ? '단톡방 문구를 복사했습니다.' : '복사했습니다. 단, 아직 명단 공개 전이라 신청이 닫혀 있습니다 — [다음 달 준비] ②에서 링크를 만들어 주세요.');
     }
     else if (act === 'inboxAdd') inboxAdd([el.dataset.id]);
+    else if (act === 'testOpen') {
+      const w = window.open('', 'afch-test');   // 팝업 차단을 피하려고 먼저 창을 열고, 복사가 끝나면 주소를 넣음
+      busy('테스트용으로 복사하는 중…');
+      try { await flush(); const n = await testCopy(store); if (w) w.location.href = location.pathname + '?test=1'; else location.href = location.pathname + '?test=1'; toast('테스트 창을 열었습니다 (원티드 ' + n + '건 복사).'); }
+      catch (e) { if (w) w.close(); toast('테스트 모드를 열지 못했습니다: ' + e.message); } finally { idle(); }
+    }
     else if (act === 'inboxAll') {
       // 여러 번 낸 사람은 마지막에 낸 것만 넣음 (신청 화면 안내: "마지막에 낸 것만 반영"). 예전 것은 넣음 표시만.
       const last = {};
@@ -1407,7 +1424,7 @@
         const body = { kind: 'edit', type, text, month: monthKey(), days: monthDays().length, table: ctx.table, rules: ctx.rules,
           prev: last && lastMe ? ('요청: ' + lastMe.text + '\n답: ' + last.text).slice(0, 1500) : '' };
         let data;
-        if (store.local) { if (!window.TEST_EDIT) throw new Error('시험 모드에서는 말로 고치기를 쓸 수 없습니다'); data = window.TEST_EDIT(body); }
+        if (!store.sb) { if (!window.TEST_EDIT) throw new Error('시험 모드에서는 말로 고치기를 쓸 수 없습니다'); data = window.TEST_EDIT(body); }
         else {
           const r = await store.sb.functions.invoke('read-photo', { body });
           if (r.error) { let j = null; if (r.error.context && r.error.context.json) { try { j = await r.error.context.json(); } catch (z) { /* 무시 */ } } throw new Error((j && (j.message || j.error)) || r.error.message); }
@@ -1554,7 +1571,7 @@
       try {
         const body = { kind: 'help', text, guide: helpGuide().slice(0, 19000), prev: last && lastMe ? ('질문: ' + lastMe.text + '\n답: ' + last.text).slice(0, 1500) : '' };
         let data;
-        if (store.local) { if (!window.TEST_HELP) throw new Error('시험 모드에서는 묻기를 쓸 수 없습니다'); data = window.TEST_HELP(body); }
+        if (!store.sb) { if (!window.TEST_HELP) throw new Error('시험 모드에서는 묻기를 쓸 수 없습니다'); data = window.TEST_HELP(body); }
         else {
           const r = await store.sb.functions.invoke('read-photo', { body });
           if (r.error) { let j = null; if (r.error.context && r.error.context.json) { try { j = await r.error.context.json(); } catch (z) { /* 무시 */ } } throw new Error((j && (j.message || j.error)) || r.error.message); }
@@ -1911,7 +1928,7 @@
     let data;
     try {
       const body = { kind: 'wishtext', month: monthKey(), days: monthDays().length, text: list.map(x => x.name + '\t' + x.text).join('\n') };
-      if (store.local) { if (!window.TEST_WISHTEXT) throw new Error('시험 모드에서는 쓸 수 없습니다'); data = window.TEST_WISHTEXT(body); }
+      if (!store.sb) { if (!window.TEST_WISHTEXT) throw new Error('시험 모드에서는 쓸 수 없습니다'); data = window.TEST_WISHTEXT(body); }
       else {
         const r = await store.sb.functions.invoke('read-photo', { body });
         if (r.error) { let j = null; if (r.error.context && r.error.context.json) { try { j = await r.error.context.json(); } catch (z) { /* 무시 */ } } throw new Error((j && (j.message || j.error)) || r.error.message); }
@@ -1990,21 +2007,33 @@
   }
   async function inboxAdd(ids) {
     const staff = staffAll();
-    let n = 0;
+    let n = 0, replaced = 0;
     for (const id of ids) {
       const x = (S.inbox || []).find(r => String(r.id) === String(id));
       if (!x || x.done) continue;
       const name = findStaffName(staff, String(x.name).trim()) || x.name;
+      // 같은 사람이 전에 낸 것을 이미 표에 넣었다면, 그 줄들은 빼고 이번 것으로 바꿈 ("마지막에 낸 것만 반영")
+      const olds = (S.inbox || []).filter(r => r !== x && r.done && String(r.name).trim() === String(x.name).trim() && String(r.at) < String(x.at));
+      if (olds.length) {
+        const ids = olds.map(r => String(r.id)), sig = it => [Number(it.day), it.kind === '금지' ? '금지' : '희망', String(it.code || ''), Number(it.rank) || 3].join('|');
+        const oldSig = new Set(); olds.forEach(r => (r.items || []).forEach(it => { if (it.kind !== '글' && Number(it.day)) oldSig.add(sig(it)); }));
+        let gone = 0;
+        for (let j = S.wishes.length - 1; j >= 0; j--) {
+          const w = S.wishes[j]; if (w.name !== name || w.miss) continue;
+          if (w.src ? ids.indexOf(String(w.src)) >= 0 : oldSig.has(sig(w))) { S.wishes.splice(j, 1); gone++; }
+        }
+        if (gone) { replaced += gone; log('wishes', name + ' 원티드 다시 냄: 예전 줄 ' + gone + '개 빼고 새로 넣음'); }
+      }
       (x.items || []).forEach(it => {
         if (it.kind === '글' || !Number(it.day)) return;   // 3순위 자유 글은 표에 안 넣음 (위 목록에서 읽기)
-        S.wishes.push({ name, day: Number(it.day), kind: it.kind === '금지' ? '금지' : '희망', code: String(it.code || ''), rank: Number(it.rank) || 3, note: it.note || x.memo || '' });
+        S.wishes.push({ name, day: Number(it.day), kind: it.kind === '금지' ? '금지' : '희망', code: String(it.code || ''), rank: Number(it.rank) || 3, note: it.note || x.memo || '', src: x.id });
         n++;
       });
       try { await store.inboxDone(x.id, S.user); x.done = true; } catch (e) { toast('넣음 표시 실패: ' + e.message); }
       log('wishes', '받은 원티드 넣기: ' + name + ' ' + (x.items || []).length + '건');
     }
     markDirty('wishes'); render();
-    toast('원티드 ' + n + '건을 표에 넣었습니다. 자동 편성을 다시 돌리면 반영됩니다.');
+    toast('원티드 ' + n + '건을 표에 넣었습니다' + (replaced ? ' (다시 낸 사람의 예전 줄 ' + replaced + '개는 뺐습니다)' : '') + '. 자동 편성을 다시 돌리면 반영됩니다.');
   }
   function copyText(text, done) {
     const fallback = () => { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; } t.remove(); toast(ok ? done : '복사가 안 됩니다. 링크 칸을 길게 눌러 직접 복사하세요.'); };
@@ -2371,6 +2400,10 @@
       'button.step{background:#2563eb;border-color:#2563eb;color:#fff}button.step:disabled{background:#93a9d8;border-color:#93a9d8}' +
       'button.wclose{background:#475569;border-color:#475569;color:#fff}button.wopen{background:#16a34a;border-color:#16a34a;color:#fff}</style>';
     if (!S.roles && !store.local) h += '<div class="card"><p class="err">관리자·준비 담당자 명단이 아직 없습니다. Supabase SQL Editor에서 <b>prep.sql</b>을 (관리자 이메일을 넣어) 한 번 돌려 주세요.</p></div>';
+    if (!store.local) h += '<div class="card" style="border:2px dashed #f59e0b;background:#fffbeb"><h2>🧪 테스트 모드</h2>' +
+      '<p class="note" style="margin:0 0 8px">지금 근무표·원티드·받은 원티드를 복사해 <b>새 창</b>에서 엽니다. 거기서 ④ 시작 → 원티드 넣기 → 3순위 글 읽기 → 자동 편성까지 마음껏 눌러 보세요. ' +
+      '<b>실제 근무표와 원티드에는 아무것도 저장되지 않습니다.</b> 원티드가 더 들어오면 테스트 창 위쪽 [최신 데이터로 다시 시작]을 누르면 됩니다. (Friday 글·사진 읽기는 실제로 돌아가 비용이 조금 듭니다)</p>' +
+      '<button data-act="testOpen" style="background:#f59e0b;border-color:#f59e0b;color:#fff">🧪 테스트 모드로 해보기</button></div>';
     // ④를 누른 직후: 달이 넘어가 [다음 달]이 바뀌어도 되돌리기는 계속 보여 줌
     const J = undoInfo();
     if (J && can) {
@@ -2675,7 +2708,7 @@
   async function readPhotoOnce(kind, images) {
     const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
     const body = { kind, images, month: monthKey(), days: monthDays().length, names };
-    if (store.local) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
+    if (!store.sb) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
     const { data, error } = await store.sb.functions.invoke('read-photo', { body });
     if (error && /Failed to send/i.test(String(error.message))) {
       throw new Error('서버에 닿지 못했습니다. 인터넷이 약하거나 사진이 너무 큽니다. 와이파이에서 다시 하거나, 사진을 1장씩 나눠 읽어 보세요.');
@@ -3553,6 +3586,52 @@
     });
   })();
 
+  // ---------------------------------------------------------------- 🧪 테스트 모드
+  function testClear() {
+    const ks = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf(TEST_P) === 0) ks.push(k); }
+    ks.forEach(k => localStorage.removeItem(k));
+  }
+  // 실제 서버에서 읽기만 해서 테스트용(이 브라우저)으로 복사. 실제 데이터는 건드리지 않음. 받은 원티드 건수를 돌려줌
+  async function testCopy(real) {
+    const keys = ['config', 'roster:RN', 'roster:AN', 'wishes', 'prep', 'wishmiss', 'roles'];
+    const rows = {};
+    for (const k of keys) rows[k] = await real.load(k).catch(() => null);
+    const c = rows.config && rows.config.value; if (!c) throw new Error('근무표 설정을 읽지 못했습니다');
+    const cur = mkOf(c.year, c.month), nxt = c.month === 12 ? mkOf(c.year + 1, 1) : mkOf(c.year, c.month + 1);
+    const inbox = (await real.inbox(cur).catch(() => [])).concat(await real.inbox(nxt).catch(() => []));
+    const nm = await real.sb.from('roster_wish_names').select('month,names,deadline').in('month', [cur, nxt]);
+    testClear();
+    const at = new Date().toISOString(), put = (k, v) => localStorage.setItem(TEST_P + k, JSON.stringify(v));
+    keys.forEach(k => { if (rows[k]) put(k, { value: rows[k].value, at }); });
+    put('inbox', inbox);
+    ((nm && nm.data) || []).forEach(r => { put('names:' + r.month, r.names || []); if (r.deadline) localStorage.setItem(TEST_P + 'wishdl:' + r.month, r.deadline); });
+    localStorage.setItem(TEST_P + 'copiedAt', at);
+    return inbox.length;
+  }
+  function testBar() {
+    $('#modeTag').textContent = '🧪 테스트 모드 · 실제 근무표에 저장 안 됨';
+    const at = localStorage.getItem(TEST_P + 'copiedAt');
+    const bar = document.createElement('div');
+    bar.style.cssText = 'position:sticky;top:0;z-index:60;background:#f59e0b;color:#fff;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px';
+    bar.innerHTML = '<b>🧪 테스트 모드</b><span>여기서 누른 것은 이 창에만 남고, 실제 근무표·원티드에는 저장되지 않습니다.' +
+      (at ? ' (' + esc(new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })) + ' 데이터)' : '') + '</span><span style="flex:1"></span>' +
+      '<button data-t="reset" style="background:#fff;color:#b45309;border-color:#fff">↻ 최신 데이터로 다시 시작</button><button data-t="end" style="background:#7c2d12;border-color:#7c2d12;color:#fff">테스트 끝내기</button>';
+    document.body.prepend(bar);
+    bar.onclick = async e => {
+      const t = e.target.dataset && e.target.dataset.t; if (!t) return;
+      if (t === 'reset') {
+        if (!confirm('지금까지 테스트한 내용을 버리고, 실제 최신 데이터(새로 들어온 원티드 포함)로 다시 시작할까요?')) return;
+        busy('최신 데이터 복사 중…');
+        try { await testCopy(store.real); location.reload(); } catch (err) { idle(); toast('복사하지 못했습니다: ' + err.message); }
+      } else {
+        if (!confirm('테스트를 끝내고 테스트 내용을 지웁니다. 실제 근무표는 그대로입니다.')) return;
+        testClear(); try { window.close(); } catch (z) { /* 무시 */ }
+        setTimeout(() => { location.href = location.pathname; }, 300);
+      }
+    };
+  }
+
   // ---------------------------------------------------------------- 시작
   async function start() {
     const hp = new URLSearchParams(location.hash.slice(1));
@@ -3567,6 +3646,10 @@
     S.user = ses.user && ses.user.email || '';
     $('#who').textContent = S.user;
     $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+    if (store.test) {
+      if (!localStorage.getItem(TEST_P + 'config')) { try { await testCopy(store.real); } catch (e) { toast('테스트용 복사를 못 했습니다: ' + e.message); } }
+      if (!document.body.dataset.testBar) { document.body.dataset.testBar = '1'; testBar(); }
+    }
     await loadAll();
     try { presStart(); } catch (e) { /* 같이 보기는 없어도 됨 */ }
     let seen = '1';
