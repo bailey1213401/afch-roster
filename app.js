@@ -2759,13 +2759,17 @@
   }
   async function readPhoto(kind, images) {
     images = await Promise.all(images.map(b => shrinkB64(b, READ_PX)));
-    // 근무표 사진이 여러 장이면 1장씩 동시에 읽어 합침 (한 번에 읽으면 오래 걸려 서버 시간 제한에 걸림)
-    if (kind === 'roster' && images.length > 1) {
-      const rs = await Promise.allSettled(images.map(im => readPhotoOnce(kind, [im])));
+    // 근무표 사진은 1장씩, 그리고 사람을 앞·뒤 절반으로 나눠 동시에 읽어 합침
+    //  (한 번에 읽으면 2분 반이 넘어 서버 시간 제한(150초)에 걸림)
+    const hasNames = TYPES.some(t => S.rosters[t] && S.rosters[t].staff.length > 1);
+    if (kind === 'roster' && (images.length > 1 || hasNames)) {
+      const jobs = [];
+      images.forEach(im => { if (hasNames) [1, 2].forEach(h => jobs.push([im, h])); else jobs.push([im, 0]); });
+      const rs = await Promise.allSettled(jobs.map(([im, h]) => readPhotoOnce(kind, [im], h)));
       const ok = rs.filter(r => r.status === 'fulfilled').map(r => r.value);
       if (!ok.length) throw rs[0].reason;
       if (ok.some(d => d === null)) return null;
-      if (ok.length < rs.length) toast(rs.length + '장 중 ' + (rs.length - ok.length) + '장은 읽지 못했습니다. 그 사진만 다시 읽어 주세요.');
+      if (ok.length < rs.length) toast('일부(' + (rs.length - ok.length) + '/' + rs.length + ')를 읽지 못했습니다. 미리 보기에서 빠진 사람이 있으면 다시 읽어 주세요.');
       return mergeRead(ok);
     }
     return readPhotoOnce(kind, images);
@@ -2788,21 +2792,22 @@
     return { ok: true, text: [...rows.values()].map(c => c.join('\t')).concat(extra).join('\n'), usage };
   }
   // 서버가 잠깐 바쁘거나 자원이 모자라 실패하면(Supabase "compute resources") 한 번 더 자동으로 시도
-  async function readPhotoOnce(kind, images) {
+  async function readPhotoOnce(kind, images, half) {
     const busyErr = e => /compute resources|WORKER_LIMIT|546|503|overloaded|529/i.test(String(e && e.message));
-    try { return await readPhotoTry(kind, images); } catch (e) {
+    try { return await readPhotoTry(kind, images, half); } catch (e) {
       if (!busyErr(e)) throw e;
       toast('서버가 잠깐 바빠서 한 번 더 시도합니다…');
       await new Promise(r => setTimeout(r, 4000));
-      try { return await readPhotoTry(kind, images); } catch (e2) {
+      try { return await readPhotoTry(kind, images, half); } catch (e2) {
         if (busyErr(e2)) throw new Error('서버가 바빠 사진을 읽지 못했습니다. 1~2분 뒤 [사진 읽기]를 다시 눌러 주세요. (RN·AN 사진을 1장씩 나눠 읽으면 더 잘 됩니다)');
         throw e2;
       }
     }
   }
-  async function readPhotoTry(kind, images) {
+  async function readPhotoTry(kind, images, half) {
     const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
     const body = { kind, images, month: monthKey(), days: monthDays().length, names };
+    if (half === 1 || half === 2) body.half = half;
     if (!store.sb) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
     const { data, error } = await store.sb.functions.invoke('read-photo', { body });
     if (error && /Failed to send/i.test(String(error.message))) {
