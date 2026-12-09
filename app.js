@@ -2787,7 +2787,20 @@
     const usage = us.length ? { krw: Math.round(us.reduce((a, u) => a + u.krw, 0) * 10) / 10, monthKrw: Math.max(...us.map(u => u.monthKrw)), capKrw: us[0].capKrw, calls: Math.max(...us.map(u => u.calls)), capCalls: us[0].capCalls } : null;
     return { ok: true, text: [...rows.values()].map(c => c.join('\t')).concat(extra).join('\n'), usage };
   }
+  // 서버가 잠깐 바쁘거나 자원이 모자라 실패하면(Supabase "compute resources") 한 번 더 자동으로 시도
   async function readPhotoOnce(kind, images) {
+    const busyErr = e => /compute resources|WORKER_LIMIT|546|503|overloaded|529/i.test(String(e && e.message));
+    try { return await readPhotoTry(kind, images); } catch (e) {
+      if (!busyErr(e)) throw e;
+      toast('서버가 잠깐 바빠서 한 번 더 시도합니다…');
+      await new Promise(r => setTimeout(r, 4000));
+      try { return await readPhotoTry(kind, images); } catch (e2) {
+        if (busyErr(e2)) throw new Error('서버가 바빠 사진을 읽지 못했습니다. 1~2분 뒤 [사진 읽기]를 다시 눌러 주세요. (RN·AN 사진을 1장씩 나눠 읽으면 더 잘 됩니다)');
+        throw e2;
+      }
+    }
+  }
+  async function readPhotoTry(kind, images) {
     const names = {}; TYPES.forEach(t => { names[t] = S.rosters[t].staff.map(p => p.name).filter(Boolean); });
     const body = { kind, images, month: monthKey(), days: monthDays().length, names };
     if (!store.sb) return window.TEST_READ ? window.TEST_READ(body) : null;   // 시험 모드: 가짜 결과
