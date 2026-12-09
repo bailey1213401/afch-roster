@@ -263,7 +263,7 @@
       const d = parseInt(w.day, 10) - 1;
       const code = String(w.code || '').trim() === '오프' ? '휴' : String(w.code || '').trim();
       if (!name || isNaN(d) || d < 0 || d >= days.length || (w.kind !== '희망' && w.kind !== '금지') || !code) return;
-      prefs.push({ name, d, kind: w.kind, code, rank: parseInt(w.rank, 10) || 0, src: '홈페이지', origin: '' });
+      prefs.push({ name, d, kind: w.kind, code, rank: parseInt(w.rank, 10) || 0, src: '홈페이지', origin: '', boost: missCount(name) });
     });
     const excepts = expandExceptions(parseExceptions(type), S.config.year, S.config.month - 1, days);
     return {
@@ -839,7 +839,7 @@
 
   async function generate(type, sec) {
     if (!confirm(type + ' 자동 편성을 합니다 (약 ' + mmss(sec) + ').\n\n자동 편성(파란 글씨) 칸을 지우고 다시 짭니다.\n직접 넣은 칸(검정)과 원티드(색 글씨)는 그대로 둡니다.\n(지금 상태는 버전으로 자동 저장됩니다)')) return;
-    busy('버전 저장 중…'); try { await snapshot(type + ' 자동 편성 직전'); } finally { idle(); }
+    busy('버전 저장 중…'); try { await snapshot(type + ' 자동 편성 직전'); if (!S.missLoaded) await loadMiss(); } finally { idle(); }
     clearAuto(type);
     const pinned = pinWishes(type);
     const input = buildInput(type);
@@ -2021,8 +2021,8 @@
     let h = (isAdmin() ? '<div class="card" id="wishMsg"><h2>💬 간호사 의견 <span class="note">불러오는 중…</span></h2></div>' +
       '<details class="card" id="wishChat"' + (S.chatOpen ? ' open' : '') + '><summary style="cursor:pointer"><b>🗨 신청 화면 채팅</b> <span class="note" id="chatSum">불러오는 중…</span></summary><div id="chatBody"></div></details>' : '') + inboxCard() + '<div class="card"><h2>' + esc(mkLabel(monthKey())) + ' 원티드 표 (자동 편성이 지키려고 하는 희망·금지)</h2>' +
       (prepOn() ? '<p class="note" style="margin:0 0 6px">이 표는 지금 근무표(' + esc(mkLabel(monthKey())) + ')용입니다. ' + esc(mkLabel(nextMk())) + ' 원티드는 위 [받은 원티드]에 쌓이고, [다음 달 준비] ④에서 새 근무표를 시작한 뒤 [안 넣은 것 모두 아래 표에 넣기]로 옮깁니다.</p>' : '') +
-      '<p class="note">꼭 들어줘야 하는 휴가·휴무·근무(1·2순위로 확정된 것)는 근무표 칸에 직접 넣고 [원티드 순위]를 고르세요 — 그 칸은 자동 편성이 바꾸지 않습니다.<br>' +
-      '여기 표는 "되면 좋은 것"입니다. 희망 = 그날 이 근무였으면, 금지 = 그날 이 근무는 빼 달라. 코드는 D·E·N·휴, 여러 개면 쉼표(예: 휴,N). 순위가 높을수록 더 지킵니다.</p>' +
+      '<p class="note">자동 편성을 누르면 <b>휴가·교육·인사(정·청·교 등)는 순위와 상관없이, 휴무·근무는 1·2순위만</b> 빈 칸에 먼저 넣고(순위 색 글씨) 나머지를 짭니다. 3순위 휴무·근무는 되도록 맞춥니다.<br>' +
+      '희망 = 그날 이 근무였으면, 금지 = 그날 이 근무는 빼 달라. 코드는 D·E·N·휴, 여러 개면 쉼표(예: 휴,N). 지난달까지 못 받은 횟수가 많은 사람(최대 3번)은 더 먼저 챙깁니다.</p>' +
       '<p class="note">원티드는 기본이 <b style="color:#2e7d32">반영</b>입니다. 못 들어준 것은 <b>[미반영]</b>을 눌러 사유를 남기세요 — 아래 <b>미반영 기록</b>에 사람별로 쌓여 다음에 챙길 때 봅니다. ' +
       '<span class="lv-주의">⚠ 표와 다름</span> = 지금 근무표 칸이 원티드와 다름 (미반영 후보).</p>' +
       '<table class="list" id="wishTable"><thead><tr><th style="width:190px">이름</th><th style="width:70px">날짜(일)</th><th style="width:90px">희망/금지</th><th style="width:90px">코드</th><th style="width:80px">순위</th><th>메모</th><th style="width:160px">반영</th><th style="width:60px"></th></tr></thead><tbody>';
@@ -2147,7 +2147,7 @@
     S.chatOpen = true; loadChat();
   }
 
-  // ---------- 원티드 미반영 기록 (누적, roster_kv 'wishmiss'). 지금은 기록만 — 자동 편성에는 쓰지 않음 ----------
+  // ---------- 원티드 미반영 기록 (누적, roster_kv 'wishmiss'). ④에서 자동으로 쌓고, 자동 편성 가중치(boost)로 씀 ----------
   const missOf = name => (S.miss || []).filter(x => x.name === name);
   const missText = x => mkLabel(x.month) + ' ' + x.day + '일 ' + (x.kind === '금지' ? '금지 ' : '') + String(x.code || '').replace(/휴/g, '휴무') + ' ' + x.rank + '순위' + (x.why ? ' — ' + x.why : '');
   async function loadMiss() {
@@ -2165,6 +2165,31 @@
       try { S.missAt = await store.save('wishmiss', { list }, row ? row.at : null, S.user); S.miss = list; return; }
       catch (e) { if (!e.conflict || k) throw e; }
     }
+  }
+  // ④ 다음 달 시작 때: 끝난 달 근무표와 다른 원티드(⚠ 표와 다름) 중 아직 기록 안 된 것을 자동으로 기록. 새로 넣은 id 목록을 돌려줌
+  async function missAuto(mk) {
+    const staff = staffAll(), at = new Date().toISOString(), add = [];
+    S.wishes.forEach(w => {
+      if (w.miss || !w.name || !w.day || !w.code) return;
+      const sp = staff.find(p => p.name === w.name), c = sp ? sp.codes[Number(w.day) - 1] || '' : '';
+      if (!c) return;
+      const hit = matchShift(c, String(w.code));
+      if (w.kind === '금지' ? !hit : hit) return;
+      w.id = w.id || 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const why = '자동: 마감 근무표는 ' + c;
+      add.push({ id: w.id, month: mk, name: w.name, day: Number(w.day), kind: w.kind, code: w.code, rank: Number(w.rank) || 3, note: w.note || '', why, auto: true, by: S.user, at });
+      w.miss = { why, by: S.user, at };
+    });
+    if (!add.length) return [];
+    try { await missSave(list => add.forEach(ent => { if (!list.some(x => x.id === ent.id)) list.push(ent); })); }
+    catch (e) { add.forEach(ent => { const w = S.wishes.find(v => v.id === ent.id); if (w) delete w.miss; }); toast('미반영 자동 기록을 못 했습니다 (시작은 계속): ' + e.message); return []; }
+    log('wishes', mkLabel(mk) + ' 원티드 미반영 자동 기록 ' + add.length + '건');
+    return add.map(x => x.id);
+  }
+  // 자동 편성 가중치: 지난달까지 못 받은 횟수 (사람별, 최대 3번까지 센다 — core.js wishWeight)
+  function missCount(name) {
+    const mk = monthKey(), key = s => String(s || '').trim().split(/\s+/).pop().replace(/\(.*\)/, '');
+    return (S.miss || []).filter(x => x.month !== mk && (x.name === name || key(x.name) === key(name))).length;
   }
   async function wishMiss(i) {
     const w = S.wishes[i]; if (!w || !w.name || !w.day) { toast('이름과 날짜를 먼저 넣어 주세요.'); return; }
@@ -2200,7 +2225,8 @@
   function missCard() {
     const list = S.miss || [];
     let h = '<div class="card"><h2>미반영 기록 (누적) <span class="note">' + list.length + '건</span></h2>' +
-      '<p class="note">달이 바뀌어도 남습니다. 다음 근무표를 짤 때 이 사람들의 원티드를 먼저 챙겨 주세요. (지금은 기록만 하고 자동 편성에는 쓰지 않습니다)</p>';
+      '<p class="note">달이 바뀌어도 남습니다. <b>[다음 달 준비] ④를 누르면</b> 끝난 달 근무표와 다른 원티드가 "자동:"으로 여기 쌓이고, ④를 되돌리면 같이 지워집니다. ' +
+      '다음 달 자동 편성은 이 횟수(사람별 최대 3번)만큼 그 사람 원티드를 더 무겁게 봅니다. 잘못 쌓인 줄은 [지우기].</p>';
     if (!S.missLoaded) return h + '<p class="note">불러오는 중…</p></div>';
     if (!list.length) return h + '<p class="note">아직 미반영 기록이 없습니다.</p></div>';
     const by = {};
@@ -3000,6 +3026,7 @@
         catch (e) { if (!e.conflict) throw e; const row = await store.load(key); await store.save(key, value, row ? row.at : null, S.user); }
       };
       for (const t of TYPES) await keep('archive:' + mk + ':' + t, S.rosters[t]);
+      const autoMiss = await missAuto(mk);   // 끝난 달 근무표와 다른 원티드를 미반영 기록에 자동으로 쌓음 (되돌리기 때 같이 지움)
       await keep('archive:' + mk + ':wishes', { list: S.wishes });
       await keep('archive:' + mk + ':config', { year: c.year, month: c.month, extraOff: c.extraOff || 0 });
       if (S.prep) await keep('archive:' + mk + ':prep', S.prep);
@@ -3028,7 +3055,7 @@
         });
       }
       S.wishes = []; c.year = ny; c.month = nm; c.extraOff = 0;
-      c.started = { from: mk, to: mkOf(ny, nm), at: new Date().toISOString(), by: S.user };
+      c.started = { from: mk, to: mkOf(ny, nm), at: new Date().toISOString(), by: S.user, missIds: autoMiss };
       ['config', 'RN', 'AN', 'wishes'].forEach(k => { S.dirty[k] = true; });
     } catch (e) { toast('시작하지 못했습니다 (지금 표는 그대로): ' + e.message); return false; } finally { idle(); }
     await flush();
@@ -3075,6 +3102,11 @@
       S.wishes = rows.wishes && rows.wishes.value && Array.isArray(rows.wishes.value.list) ? rows.wishes.value.list : []; S.dirty.wishes = true;
       c.year = Number(from.slice(0, 4)); c.month = Number(from.slice(5));
       if (rows.config && rows.config.value) c.extraOff = rows.config.value.extraOff || 0;
+      const ids = (c.started && c.started.missIds) || [];
+      if (ids.length) {
+        try { await missSave(list => { for (let j = list.length - 1; j >= 0; j--) if (ids.indexOf(list[j].id) >= 0) list.splice(j, 1); }); } catch (e) { toast('자동 미반영 기록은 지우지 못했습니다: ' + e.message); }
+        S.wishes.forEach(w => { if (ids.indexOf(w.id) >= 0) delete w.miss; });
+      }
       delete c.started; S.archGuess = null; S.archChecked = curMk;
       S.dirty.config = true;
       // 다음 달 준비 되살리기: 보관본이 있으면 그것으로, 없으면 (그 뒤 새 준비를 시작한 경우) 되돌린 달의 준비로 고쳐 씀
