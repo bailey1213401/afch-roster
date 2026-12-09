@@ -850,6 +850,12 @@
     });
     return n;
   }
+  // 원티드를 표에 넣을 때 바로 RN·AN 근무표 빈 칸에도 넣음 (편성 전에도 근무표에서 보이게)
+  function pinAll() {
+    let n = 0;
+    TYPES.forEach(t => { if (!S.rosters[t] || !S.rosters[t].staff) return; const k = pinWishes(t); if (k) { n += k; markDirty(t); S.check[t] = null; log(t, '원티드 ' + k + '칸 근무표에 넣음'); } });
+    return n;
+  }
 
   const GEN_SEC = 60;   // 자동 편성 시간(초). 바꾸려면 이 숫자만 고치기
   const GEN_RUNS = 4;   // 동시에 짜 볼 개수 (컴퓨터 코어 수에 맞춰 줄어듦)
@@ -1982,7 +1988,7 @@
           const it = items[+c.dataset.i], r = +el.querySelector('select[data-r="' + c.dataset.i + '"]').value || 3;
           S.wishes.push({ name: it.name, day: it.day, kind: it.kind, code: it.code, rank: r, note: '3순위 글' + (it.note ? ': ' + it.note : '') }); k++;
         });
-        if (k) { log('wishes', 'Friday 3순위 글에서 원티드 ' + k + '건 넣음'); markDirty('wishes'); render(); toast('원티드 ' + k + '건을 표에 넣었습니다.'); }
+        if (k) { log('wishes', 'Friday 3순위 글에서 원티드 ' + k + '건 넣음'); markDirty('wishes'); const pin = pinAll(); render(); toast('원티드 ' + k + '건을 표에 넣었습니다.' + (pin ? ' (휴가 등 ' + pin + '칸은 근무표에 바로 넣음)' : '')); }
       }
       el.remove();
     });
@@ -2052,8 +2058,11 @@
       try { await store.inboxDone(x.id, S.user); x.done = true; } catch (e) { toast('넣음 표시 실패: ' + e.message); }
       log('wishes', '받은 원티드 넣기: ' + name + ' ' + (x.items || []).length + '건');
     }
-    markDirty('wishes'); render();
-    toast('원티드 ' + n + '건을 표에 넣었습니다' + (replaced ? ' (다시 낸 사람의 예전 줄 ' + replaced + '개는 뺐습니다)' : '') + '. 자동 편성을 다시 돌리면 반영됩니다.');
+    markDirty('wishes');
+    const pin = pinAll();
+    render();
+    toast('원티드 ' + n + '건을 표에 넣었습니다' + (replaced ? ' (다시 낸 사람의 예전 줄 ' + replaced + '개는 뺐습니다)' : '') +
+      (pin ? '. 꼭 지킬 원티드 ' + pin + '칸은 RN·AN 근무표에 바로 넣었습니다 (색 글씨)' : '') + '. 나머지는 자동 편성 때 맞춥니다.');
   }
   function copyText(text, done) {
     const fallback = () => { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; } t.remove(); toast(ok ? done : '복사가 안 됩니다. 링크 칸을 길게 눌러 직접 복사하세요.'); };
