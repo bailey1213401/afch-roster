@@ -13,6 +13,23 @@
   const RN_GROUP_LIST = ['시니어', '중간', '막내', '실습'];
   const AN_GROUP_LIST = ['주무관', '의무병'];
 
+  // ---------------------------------------------------------------- 버전 표시
+  // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
+  const APP_VER = '12.09-3';
+  (function showVer() {
+    const badge = $('#appTitle') && $('#appTitle').nextElementSibling;
+    if (!badge || $('#verTag')) return;
+    const tag = document.createElement('span');
+    tag.id = 'verTag'; tag.title = '앱(app.js)과 서버(read-photo) 버전. 새로 올린 뒤 숫자가 바뀌었는지 보세요.';
+    tag.style.cssText = 'font:11px/1.2 system-ui,sans-serif;color:#667;margin-left:6px;white-space:nowrap';
+    tag.textContent = '앱 ' + APP_VER + ' · 서버 …';
+    badge.after(tag);
+    if (!CFG.SUPABASE_URL) { tag.textContent = '앱 ' + APP_VER; return; }
+    fetch(CFG.SUPABASE_URL + '/functions/v1/read-photo?ver=1', { headers: { apikey: CFG.SUPABASE_ANON_KEY || '', Authorization: 'Bearer ' + (CFG.SUPABASE_ANON_KEY || '') }, cache: 'no-store' })
+      .then(r => r.json()).then(j => { tag.textContent = '앱 ' + APP_VER + ' · 서버 ' + ((j && j.ver) || '옛 버전'); })
+      .catch(() => { tag.textContent = '앱 ' + APP_VER + ' · 서버 옛 버전'; });
+  })();
+
   // ---------------------------------------------------------------- 저장소
   // 🧪 테스트 모드 (주소 끝 ?test=1): 실제 데이터를 복사해 이 브라우저에만 저장하고 마음껏 눌러 봄. Friday(사진·글 읽기)는 실제로 돌아감
   const TEST = /[?&]test=1(&|$)/.test(location.search);
