@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-10';
+  const APP_VER = '12.10-11';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -2446,6 +2446,14 @@
       '.dc-strip div{height:34px;border-radius:5px;background:#f6f1f3;font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;cursor:pointer}' +
       '.dc-strip small{font-size:9px;color:#8a6b78}.dc-strip .h{background:#ffcdd2;font-weight:700;color:#b71c1c}.dc-strip .h small{color:#b71c1c}' +
       '.dc-strip .hol{color:#c62828}.dc-strip .pk{outline:2px solid var(--accent)}' +
+      '.dc-strip .wk,.dc-strip .pad,.dc-unit{display:none}' +
+      // 폰: 일~토 7칸 달력으로 크게
+      '@media (max-width:640px){.dc-strip{grid-template-columns:repeat(7,1fr);gap:4px}' +
+      '.dc-strip div{height:52px;border-radius:8px;font-size:16px;font-weight:600;line-height:1.15}.dc-strip small{font-size:12px;font-weight:500;margin-top:2px}' +
+      '.dc-strip .h{font-weight:800}.dc-strip .h small{font-weight:700}.dc-strip .pk{outline-width:2.5px}' +
+      '.dc-strip .pad{display:block;background:none;cursor:default}' +
+      '.dc-strip .wk{display:flex;height:auto;background:none;font-size:12px;font-weight:400;color:#888;cursor:default}.dc-strip .wk.hol{color:#c62828}' +
+      '.dc-unit{display:block}}' +
       '.dc-key{font-size:12px;color:#8a6b78;margin:4px 0 6px}.dc-key i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:3px;background:#ffcdd2}' +
       '.dc-hot{border:2px solid #ef9a9a;background:#fff8f8;border-radius:10px;padding:8px 10px;margin:8px 0}.dc-hot h3{margin:0 0 4px;font-size:15px;color:#b71c1c}' +
       '.dc-hot.ok{border-color:#a5d6a7;background:#f3fbf4}.dc-hot.ok h3{color:#2e7d32}' +
@@ -2538,7 +2546,10 @@
     // RN / AN
     const Ct = C[t], days = Ct.input.days, hotSet = Ct.hot;
     h += '<div class="dc-seg">' + TYPES.map(x => '<button data-act="decType" data-t="' + x + '"' + (x === t ? ' class="on"' : '') + '>' + x + (C[x].hot.length ? '<span class="bd">' + C[x].hot.length + '</span>' : ' ✓') + '</button>').join('') + '</div>';
-    h += '<div style="font-size:13px;font-weight:700">날짜별 쉬려는 원티드 / 쉴 수 있는 사람 <span class="note" style="font-weight:400">· 누르면 그날만 보기</span></div><div class="dc-strip">' +
+    h += '<div style="font-size:13px;font-weight:700">날짜별 쉬려는 원티드 / 쉴 수 있는 사람 <span class="note" style="font-weight:400">· 누르면 그날만 보기</span></div>' +
+      '<div class="note dc-unit">숫자 = 쉬려는 사람 / 쉴 수 있는 자리</div><div class="dc-strip">' +
+      '일월화수목금토'.split('').map((w, i) => '<div class="wk' + (i === 0 || i === 6 ? ' hol' : '') + '">' + w + '</div>').join('') +
+      '<div class="pad"></div>'.repeat(days.length ? days[0].weekday : 0) +
       days.map((x, d) => { const I = dayInfo(Ct, d), n = I.offReq.length;
         return '<div class="' + (hotSet.indexOf(d) >= 0 ? 'h' : '') + (x.holiday ? ' hol' : '') + (S.decPick === d + 1 ? ' pk' : '') + '" data-act="decPick" data-d="' + (d + 1) + '">' + (d + 1) + '<small>' + (n ? n + '/' + I.seats : '') + '</small></div>'; }).join('') + '</div>' +
       '<div class="dc-key"><i></i>빨강 = 이대로면 근무 규칙을 못 맞추는 날 (정해야 함)</div>';
