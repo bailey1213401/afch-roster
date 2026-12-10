@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-7';
+  const APP_VER = '12.10-8';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -264,11 +264,38 @@
   }
   const monthKey = () => S.config.year + '-' + String(S.config.month).padStart(2, '0');
 
+  // ---------------------------------------------------------------- 대한민국 공휴일 (자동)
+  // 예전에는 [설정]에 사람이 공휴일을 적어야만 휴일이 됐음 → 2027년 1월 1일이 평일로 잡힘(2026-12-10).
+  // 이제 아래 표(한국천문연구원 월력 자료, 대체공휴일·선거일 포함)를 자동으로 쓰고, [설정]의 공휴일은 "추가"(임시공휴일 등)로만 씀.
+  // 표에 없는 해로 넘어가면 설정·근무표에 경고가 뜸 → 그 전에 다음 해 줄을 추가하세요 (astro.kasi.re.kr 월력요항).
+  const KR_HOLIDAYS = {
+    2026: { '01-01': '1월 1일', '02-16': '설날', '02-17': '설날', '02-18': '설날', '03-01': '3·1절', '03-02': '대체공휴일(3·1절)',
+      '05-05': '어린이날', '05-24': '부처님오신날', '05-25': '대체공휴일(부처님오신날)', '06-03': '지방선거', '06-06': '현충일',
+      '08-15': '광복절', '08-17': '대체공휴일(광복절)', '09-24': '추석', '09-25': '추석', '09-26': '추석',
+      '10-03': '개천절', '10-05': '대체공휴일(개천절)', '10-09': '한글날', '12-25': '성탄절' },
+    2027: { '01-01': '1월 1일', '02-06': '설날', '02-07': '설날', '02-08': '설날', '02-09': '대체공휴일(설날)', '03-01': '3·1절',
+      '05-01': '노동절', '05-03': '대체공휴일(노동절)', '05-05': '어린이날', '05-13': '부처님오신날', '06-06': '현충일',
+      '07-17': '제헌절', '07-19': '대체공휴일(제헌절)', '08-15': '광복절', '08-16': '대체공휴일(광복절)',
+      '09-14': '추석', '09-15': '추석', '09-16': '추석', '10-03': '개천절', '10-04': '대체공휴일(개천절)',
+      '10-09': '한글날', '10-11': '대체공휴일(한글날)', '12-25': '성탄절', '12-27': '대체공휴일(성탄절)' },
+    2028: { '01-01': '1월 1일', '01-26': '설날', '01-27': '설날', '01-28': '설날', '03-01': '3·1절', '04-12': '국회의원선거',
+      '05-01': '노동절', '05-02': '부처님오신날', '05-05': '어린이날', '06-06': '현충일', '07-17': '제헌절', '08-15': '광복절',
+      '10-02': '추석', '10-03': '추석·개천절', '10-04': '추석', '10-05': '대체공휴일(개천절)', '10-09': '한글날', '12-25': '성탄절' },
+  };
+  const holTableHas = y => !!KR_HOLIDAYS[y];
+  // 그 달의 공휴일 {일: 이름} = 자동 표 + [설정]에 추가한 날
+  function holidaysOf(y, m) {
+    const out = {}, mm = String(m).padStart(2, '0'), t = KR_HOLIDAYS[y] || {};
+    Object.keys(t).forEach(k => { if (k.slice(0, 2) === mm) out[+k.slice(3)] = t[k]; });
+    (S.config.holidays || []).forEach(h => { const s = String(h.date || '').trim(); if (s.slice(0, 7) === y + '-' + mm) out[+s.slice(8)] = h.name || '공휴일'; });
+    return out;
+  }
+
   function monthDays(yy, mm) {   // 인자 없으면 지금 근무표 달
     const y = yy || S.config.year, m0 = (mm || S.config.month) - 1;
     const n = new Date(y, m0 + 1, 0).getDate();
-    const hol = {};
-    (S.config.holidays || []).forEach(h => { hol[String(h.date).trim()] = h.name || '공휴일'; });
+    const hol = {}, hm = holidaysOf(y, m0 + 1);
+    Object.keys(hm).forEach(d => { hol[y + '-' + String(m0 + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0')] = hm[d]; });
     const days = [];
     for (let d = 1; d <= n; d++) {
       const dt = new Date(y, m0, d), w = dt.getDay();
@@ -701,6 +728,8 @@
       '<span><b style="color:#1155cc">D</b>파란 글씨 = 자동 편성</span><span><b>D</b>검정 = 직접 입력</span>' +
       '<span><b style="color:#cc0000">휴</b>원티드 1순위</span><span><b style="color:#0b5394">휴</b>2순위</span><span><b style="color:#38761d">휴</b>3순위</span>' +
       '<span>칸을 누르면 코드를 고를 수 있습니다</span></div>';
+    // 공휴일 자료가 없는 해면 휴일이 토·일만 잡히므로 크게 알림 (2027년 1월 1일 평일 사고 재발 방지)
+    if (!holTableHas(S.config.year)) h += '<div class="card lv-위반" style="padding:8px 12px">⚠ ' + S.config.year + '년 공휴일 자료가 없어 <b>토·일만 휴일</b>로 잡혀 있습니다. [설정] → 공휴일에서 이 달 공휴일을 직접 넣어 주세요.</div>';
     if (!ro.staff.length) return h + '<div class="card">아직 인원이 없습니다. [인원 편집]으로 사람을 넣거나 [설정]에서 데이터를 가져오세요.</div>';
 
     h += '<div class="mobile-hint">표를 손가락으로 좌우·위아래로 밀어 보세요 → (이름 칸은 고정)</div>';
@@ -3023,8 +3052,7 @@
   const groupsOf = t => (t === 'AN' ? AN_GROUP_LIST : RN_GROUP_LIST);
 
   // 원티드 신청 화면의 ♥ 자리: 그날 쉴 수 있는 사람 수(대략)
-  // = 그 직군 인원(실습 빼고) − 필요 인원(낮+초+밤) − 밤번 다음 날 쉬는 사람(밤 인원). 휴일 = 토·일·[설정]의 공휴일·양력 고정 공휴일
-  const FIXED_HOL = ['01-01', '03-01', '05-05', '06-06', '08-15', '10-03', '10-09', '12-25'];
+  // = 그 직군 인원(실습 빼고) − 필요 인원(낮+초+밤) − 밤번 다음 날 쉬는 사람(밤 인원). 휴일 = 토·일·공휴일(근무표와 같은 holidaysOf)
   // 이미 공개한 달인데 ♥ 쉴 자리 정보가 없으면(하트 기능 전에 링크를 만든 달) 채워 넣음. 명단·마감은 그대로
   async function seatBackfill() {
     if (!canPrep()) return;
@@ -3042,14 +3070,14 @@
   }
   function wishSeats(mk, staff) {
     const y = +mk.slice(0, 4), m = +mk.slice(5), n = new Date(y, m, 0).getDate(), need = S.config.need || {};
-    const hol = new Set((S.config.holidays || []).map(h => String(h.date).trim()).filter(s => s.indexOf(mk) === 0).map(s => +s.slice(8)));
+    const hol = new Set(Object.keys(holidaysOf(y, m)).map(Number));
     const g = (k, h) => Number((need[k] || [])[h]) || 0, out = {};
     TYPES.forEach(t => {
       const cnt = staff.filter(p => p.name && p.type === t && p.group !== '실습').length, pre = t.toLowerCase();
       if (!cnt) return;
       out[t] = Array.from({ length: n }, (_, i) => {
         const d = i + 1, w = new Date(y, m - 1, d).getDay();
-        const h = w === 0 || w === 6 || hol.has(d) || FIXED_HOL.indexOf(String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0')) >= 0 ? 1 : 0;
+        const h = w === 0 || w === 6 || hol.has(d) ? 1 : 0;
         return Math.max(0, cnt - g(pre + 'Day', h) - g(pre + 'Eve', h) - 2 * g(pre + 'Night', h));
       });
     });
@@ -4047,7 +4075,13 @@
       '<table class="list" style="max-width:420px"><thead><tr><th>근무</th><th>시작</th><th>끝</th></tr></thead><tbody>' +
       SHIFT_TIME_CODES.map(k => '<tr><td>' + timeLabel(k) + '</td>' + [0, 1].map(i => '<td><input type="time" data-time="' + esc(k) + '" data-h="' + i + '" value="' + esc((tm[k] || [])[i] || '') + '"></td>').join('') + '</tr>').join('') +
       '</tbody></table></div>';
-    h += '<div class="card"><h2>공휴일 (토·일은 자동)</h2><table class="list" style="max-width:520px"><thead><tr><th>날짜 (2026-12-25)</th><th>이름</th><th></th></tr></thead><tbody>' +
+    const autoHol = KR_HOLIDAYS[c.year] || {}, mm2 = String(c.month).padStart(2, '0');
+    const autoList = Object.keys(autoHol).filter(k => k.slice(0, 2) === mm2).map(k => c.month + '/' + (+k.slice(3)) + '(' + WEEKDAY_KO[new Date(c.year, c.month - 1, +k.slice(3)).getDay()] + ') ' + autoHol[k]);
+    h += '<div class="card"><h2>공휴일</h2>' +
+      (holTableHas(c.year)
+        ? '<p class="note">토·일과 <b>대한민국 공휴일(대체공휴일·선거일 포함)은 자동</b>으로 휴일입니다 (한국천문연구원 월력 자료). 이번 달 자동 공휴일: <b>' + (autoList.length ? esc(autoList.join(', ')) : '없음') + '</b></p>'
+        : '<p class="lv-위반" style="padding:6px 8px;border-radius:6px">⚠ ' + c.year + '년 공휴일 자료가 사이트에 없습니다. 이 달의 공휴일(설·추석·대체공휴일 등)을 아래에 직접 넣거나, 관리자에게 자료 추가를 요청하세요.</p>') +
+      '<p class="note">아래는 <b>추가</b> 휴일(임시공휴일·병원 지정 휴일 등)만 넣으면 됩니다.</p><table class="list" style="max-width:520px"><thead><tr><th>날짜 (2026-12-25)</th><th>이름</th><th></th></tr></thead><tbody>' +
       (c.holidays || []).map((x, i) => '<tr><td><input data-hol="date" data-i="' + i + '" value="' + esc(x.date) + '"></td><td><input data-hol="name" data-i="' + i + '" value="' + esc(x.name) + '"></td><td><button class="danger" data-act="delHoliday" data-i="' + i + '">삭제</button></td></tr>').join('') +
       '</tbody></table><div class="bar" style="margin-top:8px"><button data-act="addHoliday">공휴일 추가</button></div></div>';
     h += askCard();
