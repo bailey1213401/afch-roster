@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-8';
+  const APP_VER = '12.10-10';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -300,7 +300,10 @@
     for (let d = 1; d <= n; d++) {
       const dt = new Date(y, m0, d), w = dt.getDay();
       const iso = y + '-' + String(m0 + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
-      days.push({ day: d, weekday: w, holiday: w === 0 || w === 6 || !!hol[iso], holName: hol[iso] || '' });
+      // [설정]·근무표에서 "평일로" 바꾼 날(workdays)은 토·일·공휴일이라도 평일
+      const work = (S.config.workdays || []).indexOf(iso) >= 0;
+      const manual = (S.config.holidays || []).some(h => String(h.date || '').trim() === iso);
+      days.push({ day: d, weekday: w, holiday: !work && (w === 0 || w === 6 || !!hol[iso]), holName: work ? '평일로 바꿈' : (hol[iso] || ''), changed: work || manual, iso });
     }
     return days;
   }
@@ -487,6 +490,36 @@
   function toast(msg) {
     const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
     setTimeout(() => t.remove(), 3500);
+  }
+  // 되돌리기 버튼이 붙은 알림 (8초)
+  function undoToast(msg, fn) {
+    const t = document.createElement('div'); t.className = 'toast'; t.style.pointerEvents = 'auto';
+    t.innerHTML = esc(msg) + ' <button style="margin-left:8px;padding:2px 10px">↩ 되돌리기</button>';
+    t.querySelector('button').onclick = () => { t.remove(); fn(); };
+    document.body.appendChild(t); setTimeout(() => t.remove(), 8000);
+  }
+
+  // 근무표 날짜 아래 "휴일/평일" 칸을 눌러 바꿈. 바꾸면 휴무 기준·필요 인원·1/D 코드·규칙 검사가 모두 그 기준을 따름
+  function dayKindToggle(d) {
+    const x = monthDays()[d]; if (!x) return;
+    const c = S.config; c.holidays = c.holidays || []; c.workdays = c.workdays || [];
+    const label = c.month + '/' + x.day + '(' + WEEKDAY_KO[x.weekday] + ')';
+    const wi = c.workdays.indexOf(x.iso), hi = c.holidays.findIndex(h => String(h.date || '').trim() === x.iso);
+    let undoFn;
+    if (x.holiday) {
+      if (hi >= 0) { const old = c.holidays.splice(hi, 1)[0]; undoFn = () => c.holidays.splice(hi, 0, old); }   // 직접 넣은 휴일 → 뺌
+      else { c.workdays.push(x.iso); undoFn = () => { const i = c.workdays.indexOf(x.iso); if (i >= 0) c.workdays.splice(i, 1); }; }   // 토·일·공휴일 → 평일로
+    } else {
+      if (wi >= 0) { c.workdays.splice(wi, 1); undoFn = () => c.workdays.splice(wi, 0, x.iso); }   // 평일로 바꿨던 날 → 원래(휴일)로
+      else { c.holidays.push({ date: x.iso, name: '지정 휴일' }); undoFn = () => { const i = c.holidays.findIndex(h => h.date === x.iso); if (i >= 0) c.holidays.splice(i, 1); }; }
+    }
+    const now = monthDays()[d].holiday ? '휴일' : '평일';
+    const after = () => { markDirty('config'); TYPES.forEach(t => { S.check[t] = null; }); render(); };
+    log('config', label + ' → ' + now + '로 바꿈 (휴무 기준 ' + offTargetOf(monthDays()) + '개)');
+    after();
+    undoToast(label + '을(를) ' + now + '로 바꿨습니다. 휴무 기준 ' + offTargetOf(monthDays()) + '개. [규칙 검사]를 다시 눌러 주세요.', () => {
+      undoFn(); log('config', label + ' 휴일/평일 바꾼 것 되돌림'); after(); toast(label + ' 되돌렸습니다');
+    });
   }
 
   const TABS = [
@@ -747,7 +780,8 @@
     // 3행 평일·휴일
     h += '<tr><th class="stick"></th><th class="stick2" style="left:52px"></th>';
     for (let i = 0; i < 5; i++) h += '<th></th>';
-    days.forEach(x => { h += '<th class="' + (x.holiday ? 'hol' : '') + '" style="font-size:11px">' + (x.holiday ? '휴일' : '평일') + '</th>'; });
+    // 눌러서 휴일↔평일 바꾸기 (바꾼 날은 점선 테두리 + ✎)
+    days.forEach((x, d) => { h += '<th class="' + (x.holiday ? 'hol' : '') + '" data-act="dayKind" data-d="' + d + '" style="font-size:11px;cursor:pointer;' + (x.changed ? 'outline:2px dashed #e07a00;outline-offset:-2px;' : '') + '" title="' + esc((x.holName ? x.holName + ' · ' : '') + '눌러서 ' + (x.holiday ? '평일' : '휴일') + '로 바꾸기') + '">' + (x.holiday ? '휴일' : '평일') + (x.changed ? '✎' : '') + '</th>'; });
     h += '<th></th><th></th><th></th></tr></thead><tbody>';
 
     let lastGroup = null;
@@ -900,6 +934,7 @@
     else if (act === 'delWish') { const i = Number(el.dataset.i); const w = S.wishes.splice(i, 1)[0]; log('wishes', '원티드 삭제: ' + w.name + ' ' + w.day + '일 ' + w.kind + ' ' + w.code); markDirty('wishes'); render(); }
     else if (act === 'addRule') { addRuleRow(el.dataset.list); }
     else if (act === 'delRule') { S.config[el.dataset.list].splice(Number(el.dataset.i), 1); markDirty('config'); render(); }
+    else if (act === 'dayKind') dayKindToggle(Number(el.dataset.d));
     else if (act === 'addHoliday') { S.config.holidays.push({ date: '', name: '' }); markDirty('config'); render(); }
     else if (act === 'delHoliday') { S.config.holidays.splice(Number(el.dataset.i), 1); markDirty('config'); render(); }
     else if (act === 'tour') startTour();
@@ -3070,14 +3105,13 @@
   }
   function wishSeats(mk, staff) {
     const y = +mk.slice(0, 4), m = +mk.slice(5), n = new Date(y, m, 0).getDate(), need = S.config.need || {};
-    const hol = new Set(Object.keys(holidaysOf(y, m)).map(Number));
+    const md = monthDays(y, m);   // 근무표와 같은 휴일 기준 (평일로 바꾼 날 포함)
     const g = (k, h) => Number((need[k] || [])[h]) || 0, out = {};
     TYPES.forEach(t => {
       const cnt = staff.filter(p => p.name && p.type === t && p.group !== '실습').length, pre = t.toLowerCase();
       if (!cnt) return;
       out[t] = Array.from({ length: n }, (_, i) => {
-        const d = i + 1, w = new Date(y, m - 1, d).getDay();
-        const h = w === 0 || w === 6 || hol.has(d) ? 1 : 0;
+        const h = md[i] && md[i].holiday ? 1 : 0;
         return Math.max(0, cnt - g(pre + 'Day', h) - g(pre + 'Eve', h) - 2 * g(pre + 'Night', h));
       });
     });
@@ -4081,7 +4115,8 @@
       (holTableHas(c.year)
         ? '<p class="note">토·일과 <b>대한민국 공휴일(대체공휴일·선거일 포함)은 자동</b>으로 휴일입니다 (한국천문연구원 월력 자료). 이번 달 자동 공휴일: <b>' + (autoList.length ? esc(autoList.join(', ')) : '없음') + '</b></p>'
         : '<p class="lv-위반" style="padding:6px 8px;border-radius:6px">⚠ ' + c.year + '년 공휴일 자료가 사이트에 없습니다. 이 달의 공휴일(설·추석·대체공휴일 등)을 아래에 직접 넣거나, 관리자에게 자료 추가를 요청하세요.</p>') +
-      '<p class="note">아래는 <b>추가</b> 휴일(임시공휴일·병원 지정 휴일 등)만 넣으면 됩니다.</p><table class="list" style="max-width:520px"><thead><tr><th>날짜 (2026-12-25)</th><th>이름</th><th></th></tr></thead><tbody>' +
+      ((c.workdays || []).length ? '<p class="note">평일로 바꾼 날: <b>' + esc(c.workdays.slice().sort().join(', ')) + '</b> (근무표 날짜 아래 "평일✎" 칸을 다시 누르면 원래대로)</p>' : '') +
+      '<p class="note">휴일↔평일은 <b>RN·AN 근무표 날짜 아래 "휴일/평일" 칸을 눌러</b> 바로 바꿀 수 있습니다. 아래 표는 <b>추가</b> 휴일(임시공휴일·병원 지정 휴일 등) 목록입니다.</p><table class="list" style="max-width:520px"><thead><tr><th>날짜 (2026-12-25)</th><th>이름</th><th></th></tr></thead><tbody>' +
       (c.holidays || []).map((x, i) => '<tr><td><input data-hol="date" data-i="' + i + '" value="' + esc(x.date) + '"></td><td><input data-hol="name" data-i="' + i + '" value="' + esc(x.name) + '"></td><td><button class="danger" data-act="delHoliday" data-i="' + i + '">삭제</button></td></tr>').join('') +
       '</tbody></table><div class="bar" style="margin-top:8px"><button data-act="addHoliday">공휴일 추가</button></div></div>';
     h += askCard();
