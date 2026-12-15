@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.10-11';
+  const APP_VER = '12.15-1';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -572,7 +572,7 @@
         '<li>근무표 탭에서 <b>[RN 자동 편성]</b> / <b>[AN 자동 편성]</b>을 누릅니다. 남은 시간이 표시되고, 끝날 때까지 창을 닫지 마세요.</li>' +
         '<li>끝나면 <b>점검 결과</b> 창이 뜹니다. 마음에 안 드는 줄에 체크하고 이유를 적어 <b>[관리자에게 보내기]</b>를 누르면, 관리자가 [피드백] 탭에서 보고 편성 규칙을 고칩니다.</li>' +
         '<li><b>[규칙 검사]</b>로 빨간 테두리 칸을 확인하고, 칸을 눌러 손으로 고칩니다. 원티드를 바꿨으면 다시 자동 편성을 돌려도 됩니다 (손으로 넣은 칸은 그대로).</li>' +
-        '<li><b>[xlsx 내려받기]</b> → RN·AN·검사결과·편성 로직 4개 탭이 든 파일. <b>[내려받기만]</b> 또는 <b>[내려받고 메일 보내기]</b>(받는 주소는 바꿀 수 있음, 여러 명은 쉼표)를 고릅니다.</li>' +
+        '<li><b>[xlsx 내려받기]</b> → RN·AN·검사결과·편성 로직 4개 탭이 든 파일. 문제 칸은 빨강·주황 네모(마우스를 올리면 이유)로 나오고, 엑셀에서 근무를 고치면 오른쪽 통계(낮·초·밤·휴무·휴가·교육)가 따라 바뀝니다. <b>[내려받기만]</b> 또는 <b>[내려받고 메일 보내기]</b>(받는 주소는 바꿀 수 있음, 여러 명은 쉼표)를 고릅니다.</li>' +
         '</ol>') +
       sec('칸 고치기',
         '<ul><li>칸을 누르면 코드 단추가 뜹니다. 누르면 바로 저장됩니다.</li>' +
@@ -1019,9 +1019,18 @@
   const mmss = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 
   async function generate(type, sec) {
-    if (!confirm(type + ' 자동 편성을 합니다 (약 ' + mmss(sec) + ').\n\n자동 편성(파란 글씨) 칸을 지우고 다시 짭니다.\n직접 넣은 칸(검정)과 원티드(색 글씨)는 그대로 둡니다.\n(지금 상태는 버전으로 자동 저장됩니다)')) return;
+    // 이미 짠 표에 빈 줄이 남은 사람(전입자 등)이 있으면: 나머지는 그대로 두고 빈 칸만 채울 수 있음
+    const nd0 = monthDays().length, free0 = p => buildModel(Object.assign(buildInput(type), { staff: buildInput(type).staff.filter(x => x.name === p.name) })).people[0].free.filter(Boolean).length;
+    const autoN = S.rosters[type].staff.reduce((s, p) => s + p.meta.slice(0, nd0).filter(m => m === 'a').length, 0);
+    const empty = autoN ? S.rosters[type].staff.filter(p => free0(p) > 0) : [];
+    let only = false;
+    if (empty.length && empty.length < S.rosters[type].staff.length) {
+      const k = await ask(type + ' 자동 편성', '빈 칸이 있는 사람: <b>' + esc(empty.map(p => p.name).join(', ')) + '</b><br><span class="note">[빈 칸만 채우기]는 다른 사람 근무를 하나도 바꾸지 않습니다. [전체 다시 짜기]는 자동 편성(파란 글씨) 칸을 모두 다시 짭니다. 직접 넣은 칸과 원티드는 둘 다 그대로입니다. (지금 상태는 버전으로 자동 저장)</span>', ['빈 칸만 채우기', '전체 다시 짜기', '취소']);
+      if (k !== 0 && k !== 1) return;
+      only = k === 0;
+    } else if (!confirm(type + ' 자동 편성을 합니다 (약 ' + mmss(sec) + ').\n\n자동 편성(파란 글씨) 칸을 지우고 다시 짭니다.\n직접 넣은 칸(검정)과 원티드(색 글씨)는 그대로 둡니다.\n(지금 상태는 버전으로 자동 저장됩니다)')) return;
     busy('버전 저장 중…'); try { await snapshot(type + ' 자동 편성 직전'); if (!S.missLoaded) await loadMiss(); } finally { idle(); }
-    clearAuto(type);
+    if (!only) clearAuto(type);
     const pinned = pinWishes(type);
     const input = buildInput(type);
     // 같은 시간 동안 여러 개를 동시에 짜 보고, 규칙 위반이 가장 적은 것을 고름 (돌릴 때마다 결과가 크게 달라서)
@@ -1058,7 +1067,7 @@
       const found = runCheck(type);
       const hard = found.filter(f => f.level === '위반').length;
       const tried = results.map(r => r.hard).join('·');
-      log(type, '자동 편성 ' + sec + '초 × ' + results.length + '개 (위반 ' + tried + ' 중 가장 적은 것) · 원티드 고정 ' + pinned + '칸 + 자동 ' + n + '칸, 위반 ' + hard + '건');
+      log(type, (only ? '빈 칸만 ' : '') + '자동 편성 ' + sec + '초 × ' + results.length + '개 (위반 ' + tried + ' 중 가장 적은 것) · 원티드 고정 ' + pinned + '칸 + 자동 ' + n + '칸, 위반 ' + hard + '건');
       markDirty(type); render();
       resultDialog(type, found, { sec, cells: n, penalty: best.r.penalty, iterations: best.r.iterations, tried });
     };
@@ -1334,7 +1343,7 @@
       '<td><input data-f="name" value="' + esc(p.name) + '"></td>' +
       '<td style="white-space:nowrap"><button data-mv="-1">↑</button> <button data-mv="1">↓</button> <button class="danger" data-del="1">삭제</button></td></tr>').join('');
     $('#view').innerHTML = '<div class="card"><h2>' + type + ' 인원 편집</h2>' +
-      '<p class="note">이름은 "계급 이름(기수)" 그대로 써도 됩니다. 원티드·예외 표는 이름 뒷부분(예: 안선영)으로도 찾습니다. 전입·전출은 사람을 지우지 말고 근무표 칸에 입·출·역을 넣으세요.</p>' +
+      '<p class="note">이름은 "계급 이름(기수)" 그대로 써도 됩니다. 원티드·예외 표는 이름 뒷부분(예: 안선영)으로도 찾습니다. 전입자는 [사람 추가]에서 자리와 전입일을 고르면 됩니다. 전출·전역은 사람을 지우지 말고 근무표 칸에 출·역을 넣으세요.</p>' +
       '<table class="list"><thead><tr><th>#</th><th>그룹</th><th>직책</th><th>이름</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
       '<div class="bar" style="margin-top:10px"><button id="stAdd">사람 추가</button><span class="sp"></span><button class="primary" id="stDone">완료</button></div></div>';
     const tb = $('#view tbody');
@@ -1353,11 +1362,47 @@
         log(type, '인원 삭제: ' + ro.staff[k].name); ro.staff.splice(k, 1); markDirty(type); staffEditor(type);
       }
     });
-    $('#stAdd').onclick = () => {
-      ro.staff.push({ group: groups[0], role: '', name: '새 사람', prev: ['', '', '', '', ''], codes: Array(31).fill(''), meta: Array(31).fill('') });
-      markDirty(type); staffEditor(type);
-    };
+    $('#stAdd').onclick = () => staffAdd(type, groups);
     $('#stDone').onclick = () => { S.check[type] = null; render(); };
+  }
+
+  // 사람 추가: 이름·그룹·자리·전입일을 한 번에. 전입일 칸에 '입'이 들어가고 자동 편성은 그 다음 날부터 채움
+  function staffAdd(type, groups) {
+    const ro = S.rosters[type], nd = monthDays().length;
+    const el = document.createElement('div'); el.className = 'overlay'; el.style.zIndex = 65;
+    const row = (lab, x) => '<label style="display:block;margin-bottom:10px"><b>' + lab + '</b><br>' + x + '</label>';
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(420px,92vw)"><h2 style="margin:0 0 10px;font-size:16px">' + type + ' 사람 추가</h2>' +
+      row('이름', '<input id="saName" placeholder="예: 대위 홍길동" style="width:100%">') +
+      row('그룹', '<select id="saGroup" style="width:100%">' + groups.map(g => '<option>' + esc(g) + '</option>').join('') + '</select>') +
+      row('자리', '<select id="saPos" style="width:100%"></select>') +
+      row('전입일', '<select id="saDay" style="width:100%"><option value="0">없음 (1일부터 근무)</option>' + Array(nd).fill(0).map((x, i) => '<option value="' + (i + 1) + '">' + (i + 1) + '일 전입' + (i + 2 <= nd ? ' → ' + (i + 2) + '일부터 근무' : '') + '</option>').join('') + '</select>') +
+      '<p class="note" style="margin:0">전입일 칸에 \'입\'이 들어가고, 근무는 다음 날부터 짜입니다.</p><div class="err" id="saErr"></div>' +
+      '<div class="bar" style="margin:14px 0 0;justify-content:flex-end"><button data-b="close">취소</button><button class="primary" data-b="ok">추가</button></div></div>';
+    document.body.appendChild(el);
+    const q = s => el.querySelector(s);
+    const pos = () => {   // 기본 자리 = 그 그룹의 맨 아래
+      const g = q('#saGroup').value; let last = ro.staff.length - 1;
+      ro.staff.forEach((p, i) => { if (p.group === g) last = i; });
+      q('#saPos').innerHTML = '<option value="-1">맨 위</option>' + ro.staff.map((p, i) => '<option value="' + i + '"' + (i === last ? ' selected' : '') + '>' + esc(p.name) + ' 바로 아래 (' + esc(p.group) + ')</option>').join('');
+    };
+    pos(); q('#saGroup').onchange = pos; q('#saName').focus();
+    el.addEventListener('click', e => {
+      const b = e.target.closest('button[data-b]'); if (!b) return;
+      if (b.dataset.b === 'close') { el.remove(); return; }
+      const name = q('#saName').value.trim(), d = Number(q('#saDay').value);
+      if (!name) { q('#saErr').textContent = '이름을 적어 주세요.'; return; }
+      if (staffAll().some(x => x.name === name || bareName(x.name) === bareName(name))) { q('#saErr').textContent = '이미 명단에 있는 이름입니다.'; return; }
+      const p = { group: q('#saGroup').value, role: '', name, prev: ['', '', '', '', ''], codes: Array(31).fill(''), meta: Array(31).fill('') };
+      if (d) p.codes[d - 1] = '입';
+      ro.staff.splice(Number(q('#saPos').value) + 1, 0, p);
+      log(type, '인원 추가: ' + name + ' (' + p.group + (d ? ', ' + d + '일 전입' : '') + ')');
+      S.check[type] = null; markDirty(type); el.remove(); staffEditor(type);
+      undoToast(name + ' 추가했습니다. [완료] 뒤 [' + type + ' 자동 편성] → [빈 칸만 채우기]를 누르면 이 사람 근무만 짜입니다.', () => {
+        const i = S.rosters[type].staff.indexOf(p); if (i < 0) { toast('되돌릴 사람이 없습니다.'); return; }
+        S.rosters[type].staff.splice(i, 1); log(type, '인원 추가 되돌림: ' + name); S.check[type] = null; markDirty(type);
+        if ($('#stAdd')) staffEditor(type); else render();
+      });
+    });
   }
 
   // ---------------------------------------------------------------- 붙여넣기로 입력 (엑셀 복사 / 사진을 Claude가 읽어 준 글자)
@@ -4320,7 +4365,7 @@
     el.className = 'overlay'; el.style.zIndex = 65;
     el.innerHTML = '<div class="box" style="text-align:left;width:min(460px,94vw)">' +
       '<h2 style="margin:0 0 6px;font-size:16px">xlsx 내려받기</h2>' +
-      '<p class="note" style="margin:0 0 10px">RN·AN·검사결과·편성 로직 4개 탭이 든 파일입니다.</p>' +
+      '<p class="note" style="margin:0 0 10px">RN·AN·검사결과·편성 로직 4개 탭이 든 파일입니다.<br>문제 칸은 빨강(위반)·주황(주의) 네모로 나오고, 칸에 마우스를 올리면 이유가 보입니다. 엑셀에서 근무를 고치면 오른쪽 통계와 아래 인원수가 따라 바뀝니다. (네모는 내려받은 때의 검사 결과라 엑셀에서 고쳐도 그대로입니다)</p>' +
       '<label style="display:block;margin-bottom:4px"><b>메일 받는 주소</b> <span class="note">(여러 명은 쉼표로)</span></label>' +
       '<input id="mailTo" type="text" value="' + esc(MAIL_DEFAULT) + '" style="width:100%" autocomplete="email">' +
       '<div class="err" id="mailErr"></div>' +
@@ -4330,16 +4375,16 @@
     el.addEventListener('click', async e => {
       const b = e.target.closest('button[data-b]'); if (!b) return;
       if (b.dataset.b === 'close') { el.remove(); return; }
-      if (b.dataset.b === 'dl') { const x = buildXlsx(); XLSX.writeFile(x.wb, x.name); log('config', 'xlsx 내려받기: ' + x.name); el.remove(); return; }
+      if (b.dataset.b === 'dl') { const x = buildXlsx(); xlsxSave(x); log('config', 'xlsx 내려받기: ' + x.name); el.remove(); return; }
       const to = $('#mailTo').value.split(/[,;\s]+/).map(s => s.trim()).filter(Boolean);
       if (!to.length || to.length > 5 || !to.every(s => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s))) { $('#mailErr').textContent = '메일 주소를 확인해 주세요. (최대 5개, 쉼표로 구분)'; return; }
       if (store.local) { $('#mailErr').textContent = '시험 모드(이 PC에만 저장)에서는 메일을 보낼 수 없습니다.'; return; }
       el.querySelectorAll('button').forEach(x => { x.disabled = true; });
       const x = buildXlsx();
-      XLSX.writeFile(x.wb, x.name);
+      xlsxSave(x);
       busy('메일 보내는 중…', to.join(', '));
       try {
-        const file = XLSX.write(x.wb, { bookType: 'xlsx', type: 'base64' });
+        const file = x.b64;
         const subject = x.name.replace(/\.xlsx$/, '');
         const body = S.config.year % 100 + '년 ' + S.config.month + '월 응급실 간호 근무표를 보내드립니다.\n\n첨부: ' + x.name +
           ' (RN·AN 근무표 + 검사결과 + 편성 로직 탭)\n규칙 검사: 위반 ' + x.hard + '건, 주의 ' + x.warn + '건\n\n보낸 사람: ' + S.user + ' (응급실 근무표 홈페이지)';
@@ -4368,39 +4413,83 @@
     const head = { fill: { fgColor: { rgb: 'D9E1F2' } }, font: { name: '맑은 고딕', sz: 10, bold: true } };
     const holHead = { fill: { fgColor: { rgb: 'F4CCCC' } }, font: { name: '맑은 고딕', sz: 10, bold: true, color: { rgb: 'B00020' } } };
 
+    // 근무 칸의 글자색·바탕색은 조건부 서식(xlsxFinish)으로 넣음 → 엑셀에서 고쳐도 E 파랑·N 빨강이 따라감
+    const cfs = [], A = XLSX.utils.encode_cell, col = XLSX.utils.encode_col;
+    const nD = days.length, c0 = 8, c1 = 7 + nD, sc = c1 + 1, r0 = 4;   // 근무 칸 첫 열·끝 열, 통계 첫 열, 첫 사람 줄(0부터)
+    const STAT = ['낮', '초', '밤', '휴무', '휴가', '교육'];
+    const set = a => '{' + a.map(x => '"' + x + '"').join(',') + '}';
     TYPES.forEach(type => {
-      const ro = S.rosters[type];
-      const rows = [];
+      const ro = S.rosters[type], ci = checkIndex(type), inp = buildInput(type);
+      const r1 = r0 + Math.max(1, ro.staff.length) - 1;
+      const rows = [], gap = k => Array(k).fill(0).map(() => C('', head));
       rows.push([C(S.config.year + '년 ' + S.config.month + '월 응급실 ' + type + ' 근무표', { font: { name: '맑은 고딕', sz: 13, bold: true }, alignment: { horizontal: 'left' }, border: {} })]);
-      rows.push([C('그룹', head), C('직책', head), C('계급/성명', head), C('전월 말', head), C('', head), C('', head), C('', head), C('', head)]
-        .concat(days.map(x => C(x.day, x.holiday ? holHead : head))).concat([C('휴무', head), C('N', head)]));
-      rows.push([C('', head), C('', head), C('', head)].concat([-5, -4, -3, -2, -1].map(x => C(x, head)))
-        .concat(days.map(x => C(WEEKDAY_KO[x.weekday], x.holiday ? holHead : head))).concat([C('', head), C('', head)]));
-      ro.staff.forEach(p => {
-        const r = [C(p.group), C(p.role), C(p.name, { alignment: { horizontal: 'left' } })];
-        p.prev.forEach(x => r.push(C(x, { fill: { fgColor: { rgb: 'EFEFEF' } }, font: { name: '맑은 고딕', sz: 10, color: { rgb: x === 'N' ? rgb(N_FONT) : '555555' } } })));
-        let off = 0, nN = 0;
-        days.forEach((x, d) => {
-          const c = p.codes[d] || '', m = p.meta[d] || '';
-          if (isOffDay(c, x.holiday)) off++; if (c === 'N') nN++;
-          const bg = CODE_COLORS[c] || (x.holiday ? '#FCEFEF' : null);
-          const fc = c === 'N' ? N_FONT : (m && m !== 'a' ? META_FONT[m] : '#000000');
-          r.push(C(c, Object.assign({ font: { name: '맑은 고딕', sz: 10, bold: c === 'N', color: { rgb: rgb(fc) } } }, bg ? { fill: { fgColor: { rgb: rgb(bg) } } } : {})));
-        });
-        r.push(C(off), C(nN));
+      rows.push([C('그룹', head), C('직책', head), C('계급/성명', head), C('전월 말', head)].concat(gap(4))
+        .concat(days.map(x => C(x.day, x.holiday ? holHead : head))).concat(STAT.map(x => C(x, head))));
+      rows.push(gap(3).concat([-5, -4, -3, -2, -1].map(x => C(x, head)))
+        .concat(days.map(x => C(WEEKDAY_KO[x.weekday], x.holiday ? holHead : head))).concat(gap(6)));
+      rows.push(gap(8).concat(days.map(x => C(x.holiday ? '휴일' : '평일', x.holiday ? holHead : head))).concat(gap(6)));
+      const hol = '$' + col(c0) + '$4:$' + col(c1) + '$4';
+      ro.staff.forEach((p, k) => {
+        const r = [C(p.group), C(p.role), C(p.name, { alignment: { horizontal: 'left' } })], R = r0 + k + 1;
+        for (let i = 0; i < 5; i++) r.push(C((p.prev || [])[i], { fill: { fgColor: { rgb: 'EFEFEF' } }, font: { name: '맑은 고딕', sz: 10, color: { rgb: '555555' } } }));
+        const codes = days.map((x, d) => p.codes[d] || '');
+        codes.forEach((c, d) => { const m = p.meta[d] || ''; r.push(C(c, { font: { name: '맑은 고딕', sz: 10, color: { rgb: rgb(m && m !== 'a' ? META_FONT[m] || '#000000' : '#000000') } } })); });
+        // 통계: 엑셀에서 근무를 고치면 따라 바뀌는 수식
+        const rg = '$' + col(c0) + R + ':$' + col(c1) + R, cnt = a => codes.filter(c => a.indexOf(c) >= 0).length;
+        const F = (f, v) => Object.assign(C(v), { f });
+        const inList = a => F('SUM(COUNTIF(' + rg + ',' + set(a) + '))', cnt(a));
+        const off = codes.filter((c, d) => isOffDay(c, days[d].holiday)).length;
+        r.push(inList(DAY_CODES), inList(EVE_CODES), F('COUNTIF(' + rg + ',"N")', cnt(['N'])),
+          F('COUNTIF(' + rg + ',"휴")+COUNTIFS(' + rg + ',"정",' + hol + ',"휴일")', off),
+          F('SUM(COUNTIF(' + rg + ',' + set(REQ_LEAVE) + '))+SUM(COUNTIF(' + rg + ',' + set(['정A', '정P']) + '))/2', cnt(REQ_LEAVE) + cnt(['정A', '정P']) / 2),
+          inList(['교', '훈']));
         rows.push(r);
+        // 휴무 개수가 기준과 다르면 휴무 칸이 빨강 (빈 칸이 남아 있으면 판단하지 않음)
+        const inI = codes.indexOf('입'), outI = Math.max(codes.indexOf('출'), codes.indexOf('역'));
+        const part = inI >= 0 || outI >= 0 || codes.indexOf('파') >= 0;
+        const okBlank = codes.filter((c, d) => c === '' && ((inI >= 0 && d < inI) || (outI >= 0 && d > outI))).length;
+        const want = part ? String(offTargetFor(inp.staff[k], inp)) : 'COUNTIF(' + hol + ',"휴일")+' + (Number(S.config.extraOff) || 0);
+        cfs.push({ t: type, ref: col(sc + 3) + R, dx: 'bad', f: 'AND(COUNTBLANK(' + rg + ')<=' + okBlank + ',' + col(sc + 3) + R + '<>' + want + ')' });
       });
-      const cnt = (fn) => days.map((x, d) => C(ro.staff.filter(p => p.group !== '실습' && fn(p.codes[d] || '')).length));
-      rows.push([C(''), C(''), C('낮번', head), C(''), C(''), C(''), C(''), C('')].concat(cnt(isDayShift)));
-      rows.push([C(''), C(''), C('초번', head), C(''), C(''), C(''), C(''), C('')].concat(cnt(isEveShift)));
-      rows.push([C(''), C(''), C('밤번', head), C(''), C(''), C(''), C(''), C('')].concat(cnt(c => c === 'N')));
+      if (!ro.staff.length) rows.push([C('')]);
+      // 일별 인원수 (실습 제외). 모자라면 빨강
+      const nd = S.config.need, rn = type === 'RN', nMin = [0, 1].map(h => Math.min(nd.rnNight[h], (nd.rnNightMin || nd.rnNight)[h]));
+      [['낮번', DAY_CODES, rn ? nd.rnDay : nd.anDay], ['초번', EVE_CODES, rn ? nd.rnEveMin : nd.anEve], ['밤번', ['N'], rn ? nMin : nd.anNight]].forEach(([lab, list, need], i) => {
+        const R = r1 + 2 + i;
+        rows.push([C(''), C(''), C(lab, head), C(''), C(''), C(''), C(''), C('')].concat(days.map((x, d) => {
+          const L0 = col(c0 + d), v = ro.staff.filter(p => p.group !== '실습' && list.indexOf(p.codes[d] || '') >= 0).length;
+          return Object.assign(C(v), { f: 'SUM(COUNTIFS($A$' + (r0 + 1) + ':$A$' + (r1 + 1) + ',"<>실습",' + L0 + '$' + (r0 + 1) + ':' + L0 + '$' + (r1 + 1) + ',' + set(list) + '))' });
+        })));
+        cfs.push({ t: type, ref: col(c0) + R + ':' + col(c1) + R, dx: 'bad', f: col(c0) + R + '<IF(' + col(c0) + '$4="휴일",' + need[1] + ',' + need[0] + ')' });
+      });
+      const memo = s => [C('', { border: {} }), C('', { border: {} }), C(s, { alignment: { horizontal: 'left' }, border: {}, font: { name: '맑은 고딕', sz: 9, color: { rgb: '777777' } } })];
+      rows.push([]);
+      rows.push(memo('빨강 네모 = 위반, 주황 네모 = 주의 (칸에 마우스를 올리면 이유). 네모는 내려받은 때의 검사 결과라, 엑셀에서 고친 뒤에는 바뀌지 않습니다.'));
+      rows.push(memo('통계·인원수는 근무를 고치면 바뀝니다. 빨간 바탕 = 휴무 개수가 기준과 다름, 인원이 모자람.'));
+      rows.push(memo('낮 = D·C·1·1비 / 초 = E·E비·eE·LE / 휴무 = 휴 + 휴일의 정 / 휴가 = 정·청·보·공·포 (정A·정P는 0.5) / 교육 = 교·훈'));
       const ws = XLSX.utils.aoa_to_sheet(rows);
-      ws['!cols'] = [{ wch: 7 }, { wch: 6 }, { wch: 18 }].concat(Array(5).fill({ wch: 4 })).concat(days.map(() => ({ wch: 4 }))).concat([{ wch: 5 }, { wch: 4 }]);
+      // 검사에 걸린 칸: 네모 테두리 + 메모. 옆 칸과 맞닿은 선도 같은 색으로 (주의 먼저, 위반이 덮어씀)
+      const marks = [];
+      const mark = (r, c, list) => { if (list) marks.push({ r, c, list, bad: list.some(f => f.level === '위반') }); };
+      days.forEach((x, d) => mark(1, c0 + d, ci.day[d]));
+      ro.staff.forEach((p, k) => { mark(r0 + k, 2, ci.name[k]); for (let d = -5; d < nD; d++) mark(r0 + k, c0 + d, ci.cell[k + ':' + d]); });
+      marks.sort((a, b) => a.bad - b.bad).forEach(m => {
+        const line = { style: 'medium', color: { rgb: m.bad ? 'E00000' : 'F28C00' } };
+        const put = (r, c, side) => { const x = r >= 0 && c >= 0 && ws[A({ r, c })]; if (x && x.s) x.s = Object.assign({}, x.s, { border: Object.assign({}, x.s.border, { [side]: line }) }); };
+        [['top', -1, 0, 'bottom'], ['bottom', 1, 0, 'top'], ['left', 0, -1, 'right'], ['right', 0, 1, 'left']].forEach(([a, dr, dc, b]) => { put(m.r, m.c, a); put(m.r + dr, m.c + dc, b); });
+        const cell = ws[A({ r: m.r, c: m.c })];
+        cell.c = [{ a: '규칙 검사', t: m.list.map(f => '[' + f.level + '] ' + f.rule + ': ' + f.msg).join('\n') }]; cell.c.hidden = true;
+      });
+      ws['!cols'] = [{ wch: 7 }, { wch: 6 }, { wch: 18 }].concat(Array(5).fill({ wch: 4 })).concat(days.map(() => ({ wch: 4.5 }))).concat(STAT.map(() => ({ wch: 5 })));
       ws['!merges'] = [{ s: { r: 1, c: 3 }, e: { r: 1, c: 7 } }];
-      ws['!freeze'] = { xSplit: 3, ySplit: 3 };
       XLSX.utils.book_append_sheet(wb, ws, type);
+      const at = col(3) + (r0 + 1), box = at + ':' + col(c1) + (r1 + 1), dayAt = col(c0) + (r0 + 1), dayBox = dayAt + ':' + col(c1) + (r1 + 1);
+      const any = (x, list) => 'OR(' + list.map(v => x + '&""="' + v + '"').join(',') + ')';
+      cfs.push({ t: type, ref: box, dx: 'eve', f: any(at, EVE_CODES) }, { t: type, ref: box, dx: 'night', f: at + '="N"' });
+      const byBg = {}; Object.keys(CODE_COLORS).forEach(c => { (byBg[CODE_COLORS[c]] = byBg[CODE_COLORS[c]] || []).push(c); });
+      Object.keys(byBg).forEach(bg => cfs.push({ t: type, ref: dayBox, dx: bg, f: any(dayAt, byBg[bg]) }));
+      cfs.push({ t: type, ref: dayBox, dx: '#FCEFEF', f: col(c0) + '$4="휴일"' });
     });
-
     const L = (v, s) => ({ v: v == null ? '' : String(v), t: 's', s: Object.assign({ alignment: { vertical: 'top', wrapText: true }, border, font: { name: '맑은 고딕', sz: 10 } }, s || {}) });
     const red = { font: { name: '맑은 고딕', sz: 10, bold: true, color: { rgb: 'CC0000' } } }, amber = { font: { name: '맑은 고딕', sz: 10, bold: true, color: { rgb: 'B45F06' } } };
     const cr = [[L('규칙 검사 결과 (' + new Date().toLocaleString('ko-KR') + ')', { font: { name: '맑은 고딕', sz: 12, bold: true }, border: {} })], [L('구분', head), L('수준', head), L('규칙', head), L('대상', head), L('날짜', head), L('내용', head)]];
@@ -4419,7 +4508,39 @@
     const name = '[AFCH 응급실] 간호 근무표 ' + String(S.config.year).slice(-2) + '년 ' + S.config.month + '월 (' + stamp() + ').xlsx';
     const all = TYPES.reduce((a, t) => a.concat(S.check[t] || []), []);
     const hard = all.filter(f => f.level === '위반').length;
-    return { wb, name, hard, warn: all.length - hard };
+    return { b64: xlsxFinish(wb, cfs), name, hard, warn: all.length - hard };
+  }
+
+  /** 도구(xlsx-js-style)가 못 쓰는 조건부 서식·틀 고정을 파일 안에 직접 넣음. cfs = [{ t 시트, ref 범위, dx 모양, f 수식 }] (앞이 우선) */
+  function xlsxFinish(wb, cfs) {
+    const CFB = XLSX.CFB, zip = CFB.read(XLSX.write(wb, { bookType: 'xlsx', type: 'base64' }), { type: 'base64' });
+    const edit = (path, fn) => {
+      const f = CFB.find(zip, path); if (!f) throw new Error('엑셀 파일을 만들지 못했습니다 (' + path + ')');
+      const s = fn(new TextDecoder().decode(new Uint8Array(f.content)));
+      f.content = new TextEncoder().encode(s); f.size = f.content.length;
+    };
+    const argb = h => 'FF' + h.replace('#', '').toUpperCase();
+    const font = (h, b) => '<font>' + (b ? '<b/>' : '') + '<color rgb="' + argb(h) + '"/></font>';
+    const fill = h => '<fill><patternFill patternType="solid"><fgColor rgb="' + argb(h) + '"/><bgColor rgb="' + argb(h) + '"/></patternFill></fill>';
+    const DX = { eve: font('#0000ff'), night: font(N_FONT, true), bad: font('#b71c1c', true) + fill('#ffcdd2') };
+    const keys = cfs.map(c => c.dx).filter((k, i, a) => a.indexOf(k) === i);
+    edit('/xl/styles.xml', s => {
+      const dx = '<dxfs count="' + keys.length + '">' + keys.map(k => '<dxf>' + (DX[k] || fill(k)) + '</dxf>').join('') + '</dxfs>';
+      return /<dxfs[^>]*\/>/.test(s) ? s.replace(/<dxfs[^>]*\/>/, dx) : s.replace(/<dxfs[\s\S]*?<\/dxfs>/, dx);
+    });
+    TYPES.forEach((t, i) => edit('/xl/worksheets/sheet' + (i + 1) + '.xml', s => {
+      const x = cfs.filter(c => c.t === t).map((c, k) => '<conditionalFormatting sqref="' + c.ref + '"><cfRule type="expression" dxfId="' + keys.indexOf(c.dx) + '" priority="' + (k + 1) + '"><formula>' + esc(c.f) + '</formula></cfRule></conditionalFormatting>').join('');
+      const pane = '<pane xSplit="3" ySplit="4" topLeftCell="D5" activePane="bottomRight" state="frozen"/>';
+      return s.replace('</mergeCells>', '</mergeCells>' + x)
+        .replace(/<sheetView([^>]*?)\/>/, '<sheetView$1>' + pane + '</sheetView>').replace(/<sheetView([^>]*[^\/])><\/sheetView>/, '<sheetView$1>' + pane + '</sheetView>');
+    }));
+    const out = CFB.write(zip, { fileType: 'zip', type: 'base64', compression: true });
+    return out;
+  }
+  function xlsxSave(x) {
+    const bin = atob(x.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = x.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   }
 
   // ---------------------------------------------------------------- 버전 (되돌리기용 저장본)
