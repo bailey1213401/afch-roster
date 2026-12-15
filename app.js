@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.15-2';
+  const APP_VER = '12.15-4';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -320,6 +320,22 @@
     });
   }
 
+  // 일직 횟수 = [규칙·예외] 표 + 표에 없는 RN 선임. 직책이 선임이면 먼저 있던 선임(김지현)과 같은 횟수(없으면 월 1회)
+  // 그 달 휴일에 설 수 있는 날이 하나도 없는 선임(파견·긴 휴가·월말 전입)은 빼 둠
+  function dutyRows(type) {
+    const rows = (S.config.duty || []).filter(r => r.type === type && r.name).map(r => {
+      const base = Number(r.base) || 0; return { type, name: r.name, base, max: Math.max(base, Number(r.max) || base), memo: r.memo || '' };
+    });
+    if (type !== 'RN') return rows;
+    const days = monthDays(), chiefs = S.rosters[type].staff.filter(p => p.role === '선임' && p.name), rowOf = p => rows.find(r => sameName(p.name, r.name));
+    const same = chiefs.map(rowOf).find(Boolean) || { base: 1, max: 1 };
+    const add = chiefs.filter(p => !rowOf(p) && days.some((x, d) => {
+      const c = p.codes[d] || '', from = p.codes.indexOf('입'), to = Math.max(p.codes.indexOf('출'), p.codes.indexOf('역'));
+      return x.holiday && d > from && (to < 0 || d < to) && (c === '' || c === '휴' || isWork(c));
+    }));
+    return rows.concat(add.map(p => ({ type, name: p.name, base: same.base, max: same.max, memo: '선임 공통', auto: true })));
+  }
+
   /** core.js 함수가 받는 입력 모양으로 만듦 */
   function buildInput(type) {
     const days = monthDays();
@@ -342,9 +358,7 @@
     return {
       type, days, staff, need: S.config.need, offTarget: offTargetOf(days), prefs,
       pairs: (S.config.pairs || []).filter(r => r.type === type && r.a && r.b).map(r => [r.a, r.b]),
-      duty: (S.config.duty || []).filter(r => r.type === type && r.name).map(r => {
-        const base = Number(r.base) || 0; return { type, name: r.name, base, max: Math.max(base, Number(r.max) || base), memo: r.memo || '' };
-      }),
+      duty: dutyRows(type),
       excepts,
     };
   }
@@ -1559,7 +1573,7 @@
     const cnt = (codes, d) => ro.staff.filter(p => codes.indexOf(p.codes[d]) >= 0).length;
     const line = (label, codes, key) => label + '\t' + days.map((x, d) => cnt(codes, d) + '/' + ((need[pre + key] || [])[x.holiday ? 1 : 0] || '-')).join('\t');
     const rules = [];
-    (S.config.duty || []).filter(r => r.type === type && r.name).forEach(r => rules.push('일직 횟수: ' + r.name + ' 원칙 ' + r.base + ' 최대 ' + r.max + (r.memo ? ' (' + r.memo + ')' : '')));
+    dutyRows(type).forEach(r => rules.push('일직 횟수: ' + r.name + ' 원칙 ' + r.base + ' 최대 ' + r.max + (r.memo ? ' (' + r.memo + ')' : '')));
     (S.config.exceptions || []).filter(r => r.type === type && r.name).forEach(r => rules.push('예외 근무: ' + r.name + ' ' + (r.from || '') + '~' + (r.to || '') + ' ' + (r.when || '매일') + ' 가능 ' + r.allowed + (r.memo ? ' (' + r.memo + ')' : '')));
     (S.config.pairs || []).filter(r => r.type === type && r.a && r.b).forEach(r => rules.push('같이 근무 금지: ' + r.a + ' · ' + r.b));
     return {
@@ -3066,7 +3080,8 @@
           : '<td><input data-f="' + c[0] + '" value="' + esc(r[c[0]]) + '"></td>').join('') +
           '<td><button class="danger" data-act="delRule" data-list="' + list + '" data-i="' + i + '">삭제</button></td></tr>';
       });
-      h += '</tbody></table><div class="bar" style="margin-top:8px"><button data-act="addRule" data-list="' + list + '">줄 추가</button></div></div>';
+      if (list === 'duty') dutyRows('RN').filter(r => r.auto).forEach(r => { h += '<tr><td>RN</td><td>' + esc(r.name) + '</td><td>' + r.base + '</td><td>' + r.max + '</td><td>선임 공통 (자동)</td><td></td></tr>'; });
+      h += '</tbody></table>' + (list === 'duty' ? '<p class="note" style="margin:6px 0 0">직책이 <b>선임</b>이면 여기 안 적어도 다른 선임과 같은 횟수(기본 월 1회)가 적용됩니다. 다르게 하려면 줄을 추가해 적으세요.</p>' : '') + '<div class="bar" style="margin-top:8px"><button data-act="addRule" data-list="' + list + '">줄 추가</button></div></div>';
     });
     return h;
   }
@@ -3092,7 +3107,7 @@
       ['② 되도록', '연속 근무 최소·사이 휴무', '근무는 되도록 ' + BLOCK_MIN + '일 연속, 근무 사이 휴무 되도록 ' + AFTER_BLOCK_OFF + '일', '지양', String(BLOCK_WEIGHT)],
       ['② 되도록', '원티드 금지', '"이 근무는 빼 달라"', '지양', String(WISH_WEIGHT.금지)],
       ['② 되도록', '의무병끼리 근무 (AN)', '낮번·초번에 의무병 2명 이상', '지양', String(SOLDIER_PAIR_WEIGHT)],
-      ['② 되도록', '일직 횟수', '[규칙·예외] 일직 표대로', '금지/지양', '100 / ' + DUTY_SOFT],
+      ['② 되도록', '일직 횟수', '[규칙·예외] 일직 표대로. 선임은 모두 같은 횟수(기본 월 1회), 표에 따로 적으면 그대로', '금지/지양', '100 / ' + DUTY_SOFT],
       ['③ 가능하면', '원티드 2순위', '되면 좋은 희망', '지양', String(WISH_WEIGHT.희망2)],
       ['③ 가능하면', '리퀘스트 전날 초번', '원티드 휴무·휴가 전날 E', '지양', String(REQ_E_WEIGHT)],
       ['③ 가능하면', 'RN 3N', '밤번 3일 연속', '지양', String(NIGHT3_SOFT)],
@@ -4410,7 +4425,9 @@
   }
 
   // ---------- 엑셀 실시간 검사: core.js checkRoster와 같은 규칙을 엑셀 수식으로 (규칙을 바꾸면 여기도 같이) ----------
-  const xlSet = a => '{' + a.map(x => '"' + String(x).replace(/"/g, '""') + '"').join(',') + '}';
+  // 묶음 상수 {"D","C"}은 쓰지 말 것: 한셀이 첫 글자만 세거나 0으로 셈. 하나씩 세어 더하거나 OR로 비교
+  const xlSum = (a, f) => '(' + a.map(x => f('"' + String(x).replace(/"/g, '""') + '"')).join('+') + ')';
+  const xlAny = (cell, a) => 'OR(' + a.map(x => cell + '&""="' + String(x).replace(/"/g, '""') + '"').join(',') + ')';
   const xlCodes = code => { const l = CODE_LIST.filter(c => matchShift(c, code)); return l.length ? l : [code]; };
   function xlsxLive(type, inp, ci, o) {
     const col = XLSX.utils.encode_col, nD = inp.days.length, N = 5 + nD, { c0, sc, r0, r1 } = o;
@@ -4427,11 +4444,11 @@
     const person = (k, rg, hol, okBlank, offBad) => {
       const p = inp.staff[k], R = r0 + k + 1, seq = p.prev.concat(p.codes), hidden = [];
       const cell = t => col(3 + t) + R, has = t => t >= 0 && t < N, K = t => col(kc + t) + R;
-      const eq = (t, v) => (has(t) ? cell(t) + '="' + v + '"' : 'FALSE'), any = (t, l) => (has(t) ? 'SUM(COUNTIF(' + cell(t) + ',' + xlSet(l) + '))>0' : 'FALSE');
+      const eq = (t, v) => (has(t) ? cell(t) + '="' + v + '"' : 'FALSE'), any = (t, l) => (has(t) ? xlAny(cell(t), l) : 'FALSE');
       const W = t => (has(t) ? K(t) + '>0' : 'FALSE'), NN = t => (has(t) ? K(t) + '=5' : 'FALSE');
       const E = t => (has(t) ? 'AND(' + K(t) + '>1,' + K(t) + '<5)' : 'FALSE'), D = t => any(t, DAY_CODES);
       const span = (fn, t, n) => Array(n).fill(0).map((x, i) => fn(t - i));
-      for (let t = 0; t < N; t++) hidden.push({ c: kc + t, cell: Z(rankOf(seq[t] || ''), 'SUMPRODUCT(COUNTIF(' + cell(t) + ',' + xlSet(works) + ')*{' + works.map(c => RANK[c]).join(',') + '})') });
+      for (let t = 0; t < N; t++) hidden.push({ c: kc + t, cell: Z(rankOf(seq[t] || ''), [1, 2, 3, 4, 5].reduceRight((s, r) => 'IF(' + xlAny(cell(t), works.filter(c => RANK[c] === r)) + ',' + r + ',' + s + ')', '0')) });
       const prefs = inp.prefs.filter(w => w.name === p.name), offReq = d => prefs.some(w => w.d === d && w.kind !== '금지' && w.code === '휴');
       const req = t => (has(t) && t >= 5 ? OR([any(t, REQ_LEAVE)].concat(offReq(t - 5) ? [AND([cell(t) + '<>""', NOT(W(t))])] : [])) : 'FALSE');
       const excs = inp.excepts.filter(e => sameName(p.name, e.name)), m0 = col(c0) + R, mE = col(c0 + nD - 1) + R;
@@ -4451,7 +4468,7 @@
           ['연속 근무 후 휴무', AND([off1, long])],
         ];
         if (d < nD - 1) V.push(['전입 전 근무', AND([W(t), 'COUNTIF(' + col(c0 + d + 1) + R + ':$' + mE + ',"입")>0'].concat(d ? ['COUNTIF($' + m0 + ':' + col(c0 + d - 1) + R + ',"입")=0'] : []))]);
-        if (d) V.push(['전출·전역 후 근무', AND([W(t), 'SUM(COUNTIF($' + m0 + ':' + col(c0 + d - 1) + R + ',{"출","역"}))>0'])]);
+        if (d) V.push(['전출·전역 후 근무', AND([W(t), xlSum(['출', '역'], x => 'COUNTIF($' + m0 + ':' + col(c0 + d - 1) + R + ',' + x + ')') + '>0'])]);
         V.push(['장교 낮번 전용', AND(['OR($B' + R + '="선임",$B' + R + '="차선임")', K(t) + '>1'])]);
         const ex1 = excs.filter(e => e.d === d);
         if (ex1.length) V.push(['개인 예외 근무', AND([any(t, all9.concat('휴')), OR(ex1.map(e => NOT(any(t, xlCodes(e.allowed)))))])]);
@@ -4476,14 +4493,14 @@
       const c = (n, a) => '$' + col(n) + (a ? '$' + S1 + ':$' + col(n) + '$' + S2 : R), noN = noNightByException(p, inp.excepts, nD);
       const full = 'COUNTBLANK(' + rg + ')<=' + okBlank, EL = c(cEl, 1), nOf = c(sc + 2, 1), hOf = c(cHol, 1), grp = '$A$' + S1 + ':$A$' + S2;
       const isEl = p.role !== '선임' && p.role !== '차선임' && p.group !== '실습' && !p.codes.some(x => ['입', '출', '역', '파'].indexOf(x) >= 0) && !noN && isActiveMonth(p.codes);
-      hidden.push({ c: cEl, cell: Z(isEl ? 1 : 0, noN ? '0' : 'IF(' + AND(['$B' + R + '<>"선임"', '$B' + R + '<>"차선임"', '$A' + R + '<>"실습"', 'SUM(COUNTIF(' + rg + ',{"입","출","역","파"}))=0', 'COUNTBLANK(' + rg + ')+COUNTIF(' + rg + ',"휴")+COUNTIF(' + K(5) + ':' + K(N - 1) + ',">0")>0']) + ',1,0)') });
-      hidden.push({ c: cHol, cell: Z(p.codes.filter((x, d) => inp.days[d].holiday && isHolidayWork(x)).length, 'SUM(COUNTIFS(' + rg + ',' + xlSet(all9) + ',' + hol + ',"휴일"))') });
+      hidden.push({ c: cEl, cell: Z(isEl ? 1 : 0, noN ? '0' : 'IF(' + AND(['$B' + R + '<>"선임"', '$B' + R + '<>"차선임"', '$A' + R + '<>"실습"', xlSum(['입', '출', '역', '파'], x => 'COUNTIF(' + rg + ',' + x + ')') + '=0', 'COUNTBLANK(' + rg + ')+COUNTIF(' + rg + ',"휴")+COUNTIF(' + K(5) + ':' + K(N - 1) + ',">0")>0']) + ',1,0)') });
+      hidden.push({ c: cHol, cell: Z(p.codes.filter((x, d) => inp.days[d].holiday && isHolidayWork(x)).length, xlSum(all9, x => 'COUNTIFS(' + rg + ',' + x + ',' + hol + ',"휴일")')) });
       const mx = (v, g) => 'SUMPRODUCT(MAX(' + EL + '*' + v + (g ? '*(' + grp + '=$A' + R + ')' : '') + '))', mn = (v, g) => '(99-SUMPRODUCT(MAX(' + EL + '*(99-' + v + ')' + (g ? '*(' + grp + '=$A' + R + ')' : '') + ')))';
       const even = (n, v, gap, g) => AND([c(cEl) + '=1', mx(v, g) + '-' + mn(v, g) + '>=' + gap, OR([n + '=' + mx(v, g), n + '=' + mn(v, g)])]);
       const nV = [['휴무 개수', offBad]], nJ = [['빈 칸', NOT(full)]];
       const duty = inp.duty.find(x => sameName(p.name, x.name));
       if (duty) {
-        const n = 'SUM(COUNTIFS(' + rg + ',' + xlSet(DAY_CODES) + ',' + hol + ',"휴일"))';
+        const n = xlSum(DAY_CODES, x => 'COUNTIFS(' + rg + ',' + x + ',' + hol + ',"휴일")');
         nV.push(['일직 횟수', AND([full, OR([n + '<' + duty.base, n + '>' + duty.max])])]); nJ.push(['일직 횟수', AND([full, n + '>' + duty.base, n + '<=' + duty.max])]);
       }
       nV.push(['밤번 균등', even(c(sc + 2), nOf, 2)]); nJ.push(['휴일 근무 균등', even(c(cHol), hOf, HOLI_GAP, true)]);
@@ -4496,7 +4513,7 @@
       const hidden = [], nd = inp.need, R = r1 + 2, A = '$A$' + S1 + ':$A$' + S2, B = '$B$' + S1 + ':$B$' + S2, sV = [], sJ = []; let xV = '', xJ = '';
       for (let d = 0; d < nD; d++) {
         const c = col(c0 + d), rg = c + '$' + S1 + ':' + c + '$' + S2, h = c + '$4="휴일"', D = c + '$' + R, E = c + '$' + (R + 1), Nn = c + '$' + (R + 2);
-        const cnt = (l, g) => 'SUM(COUNTIFS(' + A + ',"' + (g || '<>실습') + '",' + rg + ',' + xlSet(l) + '))';
+        const cnt = (l, g) => xlSum(l, x => 'COUNTIFS(' + A + ',"' + (g || '<>실습') + '",' + rg + ',' + x + ')');
         const on = 'SUMPRODUCT((' + A + '<>"실습")*(' + rg + '<>""))>0', pick = a => 'IF(' + h + ',' + a[1] + ',' + a[0] + ')';
         const V = [], J = [], v = (r, f) => V.push([r, AND([on, f])]), j = (r, f) => J.push([r, AND([on, f])]);
         if (type === 'RN') {
@@ -4504,7 +4521,7 @@
           const grp = (n, l) => AND([n + '>0', OR(RN_GROUPS.map(g => cnt(l, g) + '=0'))]);
           v('낮번 인원', 'IF(' + h + ',' + D + '<>' + nd.rnDay[1] + ',' + D + '<' + nd.rnDay[0] + ')');
           v('C 배정', AND([NOT(h), cnt(['C']) + '<>1']));
-          v('장교 포함', AND([NOT(h), 'SUM(COUNTIFS(' + A + ',"<>실습",' + B + ',"선임",' + rg + ',' + xlSet(DAY_CODES) + '))+SUM(COUNTIFS(' + A + ',"<>실습",' + B + ',"차선임",' + rg + ',' + xlSet(DAY_CODES) + '))=0']));
+          v('장교 포함', AND([NOT(h), ['선임', '차선임'].map(o => xlSum(DAY_CODES, x => 'COUNTIFS(' + A + ',"<>실습",' + B + ',"' + o + '",' + rg + ',' + x + ')')).join('+') + '=0']));
           v('낮번 구성', AND([NOT(h), cnt(DAY_CODES, '시니어') + '+' + cnt(DAY_CODES, '중간') + '=0']));
           v('1비 배정', AND([h, cnt(['1비']) + '<>1']));
           v('초번 인원', 'IF(' + h + ',' + E + '<>' + nd.rnEve[1] + ',' + E + '<' + nd.rnEveMin[0] + ')');
@@ -4522,7 +4539,7 @@
           j('의무병끼리 근무', OR([cnt(DAY_CODES, '의무병') + '>=2', cnt(EVE_CODES, '의무병') + '>=2']));
         }
         const prs = inp.pairs.map(pr => pr.map(n => inp.staff.findIndex(s => sameName(s.name, n)))).filter(([a, b]) => a >= 0 && b >= 0);
-        if (prs.length) v('같은 시간대 금지', OR(prs.map(([a, b]) => OR([DAY_CODES, EVE_CODES, ['N']].map(l => AND([a, b].map(i => 'SUM(COUNTIF(' + c + '$' + (S1 + i) + ',' + xlSet(l) + '))>0')))))));
+        if (prs.length) v('같은 시간대 금지', OR(prs.map(([a, b]) => OR([DAY_CODES, EVE_CODES, ['N']].map(l => AND([a, b].map(i => xlAny(c + '$' + (S1 + i), l))))))));
         const f = ci.day[d], tv = text(f, '위반', V), tj = text(f, '주의', J), a1 = col(vc + d) + R, a2 = col(jc + d) + R;
         hidden.push({ c: vc + d, cell: S(tv, join(V)) }, { c: jc + d, cell: S(tj, join(J)) });
         sV.push('IF(' + a1 + '="","","' + (d + 1) + '일 "&' + a1 + ')'); sJ.push('IF(' + a2 + '="","","' + (d + 1) + '일 "&' + a2 + ')');
@@ -4550,7 +4567,7 @@
     const STAT = ['낮', '초', '밤', '휴무', '휴가', '교육'], WHY = ['위반 내용', '주의 내용'];
     TYPES.forEach(type => {
       const ro = S.rosters[type], ci = checkIndex(type), inp = buildInput(type);
-      const r1 = r0 + Math.max(1, ro.staff.length) - 1, set = xlSet;
+      const r1 = r0 + Math.max(1, ro.staff.length) - 1;
       const live = xlsxLive(type, inp, ci, { c0, sc, r0, r1 });
       const rows = [], gap = k => Array(k).fill(0).map(() => C('', head));
       rows.push([C(S.config.year + '년 ' + S.config.month + '월 응급실 ' + type + ' 근무표', { font: { name: '맑은 고딕', sz: 13, bold: true }, alignment: { horizontal: 'left' }, border: {} })]);
@@ -4568,11 +4585,11 @@
         // 통계: 엑셀에서 근무를 고치면 따라 바뀌는 수식
         const rg = '$' + col(c0) + R + ':$' + col(c1) + R, cnt = a => codes.filter(c => a.indexOf(c) >= 0).length;
         const F = (f, v) => Object.assign(C(v), { f });
-        const inList = a => F('SUM(COUNTIF(' + rg + ',' + set(a) + '))', cnt(a));
+        const inList = a => F(xlSum(a, x => 'COUNTIF(' + rg + ',' + x + ')'), cnt(a));
         const off = codes.filter((c, d) => isOffDay(c, days[d].holiday)).length;
         r.push(inList(DAY_CODES), inList(EVE_CODES), F('COUNTIF(' + rg + ',"N")', cnt(['N'])),
           F('COUNTIF(' + rg + ',"휴")+COUNTIFS(' + rg + ',"정",' + hol + ',"휴일")', off),
-          F('SUM(COUNTIF(' + rg + ',' + set(REQ_LEAVE) + '))+SUM(COUNTIF(' + rg + ',' + set(['정A', '정P']) + '))/2', cnt(REQ_LEAVE) + cnt(['정A', '정P']) / 2),
+          F(xlSum(REQ_LEAVE, x => 'COUNTIF(' + rg + ',' + x + ')') + '+' + xlSum(['정A', '정P'], x => 'COUNTIF(' + rg + ',' + x + ')') + '/2', cnt(REQ_LEAVE) + cnt(['정A', '정P']) / 2),
           inList(['교', '훈']));
         // 휴무 개수가 기준과 다르면 휴무 칸이 빨강 (빈 칸이 남아 있으면 판단하지 않음)
         const inI = codes.indexOf('입'), outI = Math.max(codes.indexOf('출'), codes.indexOf('역'));
@@ -4593,7 +4610,7 @@
         const R = r1 + 2 + i;
         const r = [C(''), C(''), C(lab, head), C(''), C(''), C(''), C(''), C('')].concat(days.map((x, d) => {
           const L0 = col(c0 + d), v = ro.staff.filter(p => p.group !== '실습' && list.indexOf(p.codes[d] || '') >= 0).length;
-          return Object.assign(C(v), { f: 'SUM(COUNTIFS($A$' + (r0 + 1) + ':$A$' + (r1 + 1) + ',"<>실습",' + L0 + '$' + (r0 + 1) + ':' + L0 + '$' + (r1 + 1) + ',' + set(list) + '))' });
+          return Object.assign(C(v), { f: xlSum(list, x => 'COUNTIFS($A$' + (r0 + 1) + ':$A$' + (r1 + 1) + ',"<>실습",' + L0 + '$' + (r0 + 1) + ':' + L0 + '$' + (r1 + 1) + ',' + x + ')') });
         }));
         if (i === 0) live.day.hidden.forEach(x => { r[x.c] = x.cell; });
         rows.push(r);
@@ -4632,10 +4649,10 @@
       .filter(x => x.t && x.code && x.d >= 0 && x.d < nD).sort((a, b) => TYPES.indexOf(a.t) - TYPES.indexOf(b.t) || a.d - b.d)
       .forEach(x => {
         const k = S.rosters[x.t].staff.findIndex(p => p.name === x.name), now = S.rosters[x.t].staff[k].codes[x.d] || '', R = wr.length + 1;
-        const hit = matchShift(now, x.code), ok = x.w.kind === '금지' ? !hit : hit, hitF = 'SUM(COUNTIF(G' + R + ',' + xlSet(xlCodes(x.code)) + '))';
+        const hit = matchShift(now, x.code), ok = x.w.kind === '금지' ? !hit : hit, hitF = xlAny('G' + R, xlCodes(x.code));
         wr.push([C(x.t), C(x.name, { alignment: { horizontal: 'left' } }), C((x.d + 1) + '일'), C(x.w.kind), C(x.code), C(Number(x.w.rank) || ''),
           Object.assign(C(now), { f: x.t + '!' + col(c0 + x.d) + (r0 + k + 1) + '&""' }),
-          Object.assign(C(!now ? '빈 칸' : ok ? '반영' : '미반영'), { f: 'IF(G' + R + '="","빈 칸",IF(' + hitF + (x.w.kind === '금지' ? '=0' : '>0') + ',"반영","미반영"))' })].concat(x.w.miss ? [C('미반영으로 정함')] : []));
+          Object.assign(C(!now ? '빈 칸' : ok ? '반영' : '미반영'), { f: 'IF(G' + R + '="","빈 칸",IF(' + (x.w.kind === '금지' ? 'NOT(' + hitF + ')' : hitF) + ',"반영","미반영"))' })].concat(x.w.miss ? [C('미반영으로 정함')] : []));
       });
     const wsW = XLSX.utils.aoa_to_sheet(wr); wsW['!cols'] = [{ wch: 6 }, { wch: 20 }, { wch: 7 }, { wch: 10 }, { wch: 10 }, { wch: 6 }, { wch: 10 }, { wch: 10 }, { wch: 16 }];
     XLSX.utils.book_append_sheet(wb, wsW, '원티드');
