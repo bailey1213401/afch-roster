@@ -15,7 +15,7 @@
 
   // ---------------------------------------------------------------- 버전 표시
   // 고칠 때마다 올림 (월.일-번호). 위쪽 "AFCH Duty · by Friday" 옆에 앱·서버(read-photo) 버전이 보임
-  const APP_VER = '12.15-4';
+  const APP_VER = '12.29-1';
   // 다음 달 준비 ③의 [RN 붙여넣기]·[AN 붙여넣기] 버튼: 사진 읽기가 잘 돼서 숨김 (2026-12-09). 다시 쓰려면 true
   const PREP_PASTE = false;
   (function showVer() {
@@ -619,7 +619,7 @@
       sec('Friday (AI 비서)',
         '<ul><li><b>💬 Friday에게 말하기</b> (RN/AN 근무표 탭): "15일 N이 한 명 부족해", "김지현 20일 휴로", "이재영 일직 한 번만"처럼 말하면 바꿀 칸을 분홍 테두리로 보여 줍니다. [이대로 넣기]를 눌러야 들어갑니다. 편성 방식 자체를 바꾸는 요청은 관리자에게 피드백으로 보냅니다.</li>' +
         '<li><b>❓ Friday에게 묻기</b> (화면 맨 위, 어느 탭에서나): 사용법을 물으면 답하고 [그 메뉴로 가기]로 데려다줍니다.</li>' +
-        '<li><b>📷 사진으로 입력</b> (RN/AN 근무표 탭): 손으로 고친 근무표 사진을 올리고 [사진 읽기]를 누르면 Friday가 읽어 바뀌는 칸을 분홍 테두리로 보여 줍니다. [넣기]를 눌러야 들어갑니다 (넣기 전 버전 자동 저장).</li>' +
+        '<li><b>📷 사진으로 입력</b> (RN/AN 근무표 탭): 손으로 고친 근무표 사진을 올리고 똑바로 세운 뒤 [읽기]를 누르면 Friday가 읽고 표의 합계와 맞춰 봅니다. 안 맞는 사람만 확인하고 [확인하고 넣기]를 누르세요. 넣은 뒤 [↩ 되돌리기]도 됩니다.</li>' +
         '<li><b>사진 읽기</b> (다음 달 준비): 명단·최종본 사진을 Friday가 읽어 미리 보기를 보여 줍니다.</li>' +
         '<li>Friday 대화는 근무표 편성 로직 발전을 위해 관리자(윤성님)에게 전달됩니다. 한 달 사용 한도가 있어 넘으면 다음 달까지 멈춥니다.</li></ul>') +
       sec('자동 편성이 지키는 것',
@@ -1532,29 +1532,48 @@
     $('#pasteApply').onclick = async () => {
       if (!parsed) return;
       $('#pasteApply').disabled = true;
-      busy('버전 저장 중…'); try { await snapshot(type + ' 붙여넣기 입력 직전'); } finally { idle(); }
-      const ro = S.rosters[type];
-      let n = 0;
-      parsed.people.forEach(x => {
-        const p = ro.staff[x.k];
-        x.ch.forEach(c => { if (c.prev) p.prev[c.d] = c.to; else { p.codes[c.d] = c.to; p.meta[c.d] = ''; } n++; });
-        if (x.ch.length) log(type, '붙여넣기 입력: ' + p.name + ' ' + x.ch.map(c => (c.prev ? '전월' + (c.d - 5) : (c.d + 1)) + '일 ' + (c.from || '빈칸') + '→' + c.to).join(', '));
-      });
-      markDirty(type);
-      if (S.check[type]) S.check[type] = checkRoster(buildInput(type));
-      // 다음 달 준비 중이면 ③에 "넣음" 기록. RN·AN 둘 다 넣으면 ③ 자동 완료
-      const P = S.prep;
-      if (P && !P.done) {
-        (P.pasted = P.pasted || {})[type] = { by: S.user, at: new Date().toISOString(), n };
-        if (!P.steps.prev && TYPES.every(t => P.pasted[t])) { P.steps.prev = { by: S.user, at: new Date().toISOString() }; log('prep', '준비 단계 prev 자동 완료 (RN·AN 최종본 넣음)'); }
-        markDirty('prep');
-      }
-      // 넣은 근무표 탭으로 가서 넣은 칸을 잠깐 반짝여 보여 줌
-      S.tab = type; el.remove(); render();
-      flashCells(parsed.people.flatMap(x => x.ch.filter(c => !c.prev).map(c => [x.k, c.d])));
-      toast(type + ' ' + S.config.month + '월 근무표에 ' + n + '칸을 넣었습니다. 분홍 테두리 칸이 넣은 칸입니다.');
+      await applyPaste(type, parsed.people, '붙여넣기', () => el.remove());
       if (preset.then) setTimeout(preset.then, 2500);
     };
+  }
+  /** 읽은 칸을 근무표에 넣음 (붙여넣기·사진 공통). people: [{ k, ch: [{ d, from, to, prev }] }]. 직전 버전 저장 + ↩ 되돌리기 */
+  async function applyPaste(type, people, how, close) {
+    busy('버전 저장 중…'); try { await snapshot(type + ' ' + how + ' 입력 직전'); } finally { idle(); }
+    const ro = S.rosters[type], P = S.prep, back = [];
+    const oldPrep = P && !P.done ? { pasted: (P.pasted || {})[type], prev: P.steps.prev } : null;
+    let n = 0;
+    people.forEach(x => {
+      const p = ro.staff[x.k];
+      x.ch.forEach(c => {
+        const a = c.prev ? p.prev : p.codes;
+        back.push({ p, d: c.d, prev: c.prev, old: a[c.d] || '', meta: c.prev ? '' : p.meta[c.d] || '', to: c.to });
+        a[c.d] = c.to; if (!c.prev) p.meta[c.d] = ''; n++;
+      });
+      if (x.ch.length) log(type, how + ' 입력: ' + p.name + ' ' + x.ch.map(c => (c.prev ? '전월' + (c.d - 5) : (c.d + 1)) + '일 ' + (c.from || '빈칸') + '→' + c.to).join(', '));
+    });
+    const recheck = () => { markDirty(type); if (S.check[type]) S.check[type] = checkRoster(buildInput(type)); };
+    recheck();
+    // 다음 달 준비 중이면 ③에 "넣음" 기록. RN·AN 둘 다 넣으면 ③ 자동 완료
+    if (oldPrep) {
+      (P.pasted = P.pasted || {})[type] = { by: S.user, at: new Date().toISOString(), n };
+      if (!P.steps.prev && TYPES.every(t => P.pasted[t])) { P.steps.prev = { by: S.user, at: new Date().toISOString() }; log('prep', '준비 단계 prev 자동 완료 (RN·AN 최종본 넣음)'); }
+      markDirty('prep');
+    }
+    // 넣은 근무표 탭으로 가서 넣은 칸을 잠깐 반짝여 보여 줌
+    S.tab = type; close(); render();
+    flashCells(people.flatMap(x => x.ch.filter(c => !c.prev).map(c => [x.k, c.d])));
+    undoToast(type + ' ' + S.config.month + '월 근무표에 ' + n + '칸을 넣었습니다.', () => {
+      if (S.rosters[type] !== ro) { toast('그 사이 근무표가 새로 불러와져 여기서는 되돌릴 수 없습니다. [버전 기록]에서 되돌려 주세요.'); return; }
+      // 넣은 뒤 다시 고친 칸은 건드리지 않음
+      let k = 0;
+      back.forEach(b => { const a = b.prev ? b.p.prev : b.p.codes; if (a[b.d] !== b.to) return; a[b.d] = b.old; if (!b.prev) b.p.meta[b.d] = b.meta; k++; });
+      if (oldPrep && S.prep === P) {
+        if (oldPrep.pasted) P.pasted[type] = oldPrep.pasted; else delete P.pasted[type];
+        if (oldPrep.prev) P.steps.prev = oldPrep.prev; else delete P.steps.prev;
+        markDirty('prep');
+      }
+      log(type, how + ' 입력 되돌림: ' + k + '칸'); recheck(); render(); toast(k + '칸을 넣기 전으로 되돌렸습니다.');
+    });
   }
   function flashCells(list) {
     const els = list.map(([k, d]) => document.querySelector('#view td.cell[data-k="' + k + '"][data-d="' + d + '"]')).filter(Boolean);
@@ -1859,12 +1878,47 @@
         const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
         g.drawImage(img, 0, 0, cv.width, cv.height);
         URL.revokeObjectURL(url);
-        const data = cv.toDataURL('image/jpeg', 0.88);
-        resolve({ data, b64: data.slice(data.indexOf(',') + 1) });
+        const data = cv.toDataURL('image/jpeg', 0.92);
+        resolve({ src: data, rot: 0, tall: cv.height > cv.width * 1.1, data, b64: data.slice(data.indexOf(',') + 1) });
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(file.name + ': 사진을 읽지 못했습니다')); };
       img.src = url;
     });
+  }
+  // 사진 돌리기: 누운 사진은 이름·칸을 잘못 읽음(2026-12-29 시험) → 읽기 전에 똑바로 세움. 늘 처음 사진(src)에서 다시 그려 화질이 안 떨어짐
+  function turnPhoto(p, deg) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        p.rot = (p.rot + deg) % 360;
+        const side = p.rot % 180 !== 0, cv = document.createElement('canvas');
+        cv.width = side ? img.naturalHeight : img.naturalWidth; cv.height = side ? img.naturalWidth : img.naturalHeight;
+        const g = cv.getContext('2d');
+        g.translate(cv.width / 2, cv.height / 2); g.rotate(p.rot * Math.PI / 180);
+        g.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+        p.data = p.rot ? cv.toDataURL('image/jpeg', 0.92) : p.src;
+        p.b64 = p.data.slice(p.data.indexOf(',') + 1);
+        resolve(p);
+      };
+      img.onerror = () => reject(new Error('사진을 돌리지 못했습니다'));
+      img.src = p.src;
+    });
+  }
+  /** 올린 사진을 크게 보여 주고 [돌리기]. roster면 세로로 긴 사진은 누운 표로 보고 미리 한 번 돌려 둠 */
+  async function photoPreview(box, photos, roster) {
+    if (roster) for (const p of photos) if (p.tall) await turnPhoto(p, 270);
+    box.style.display = 'block';
+    box.innerHTML = '<b style="display:block;margin:4px 0">글자가 똑바로 보이나요?</b>' + photos.map((p, i) =>
+      '<div style="margin:0 0 8px;border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center">' +
+      '<img data-pv="' + i + '" src="' + p.data + '" alt="올린 사진 ' + (i + 1) + '" style="max-width:100%;max-height:230px;display:block;margin:0 auto 6px">' +
+      '<button type="button" data-turn="' + i + '" style="width:100%;min-height:40px">⟳ 돌리기</button></div>').join('');
+    box.onclick = async e => {
+      const b = e.target.closest('[data-turn]'); if (!b) return;
+      e.stopPropagation(); b.disabled = true;
+      const p = photos[Number(b.dataset.turn)];
+      try { await turnPhoto(p, 90); box.querySelector('[data-pv="' + b.dataset.turn + '"]').src = p.data; } catch (err) { toast(err.message); }
+      b.disabled = false;
+    };
   }
   // 📢 공지하기: 지금 표(이름·코드)를 원티드 신청 화면 [📅 근무표]에 올림. 공지 뒤에 고친 것은 다시 공지해야 보임
   const noticeLink = () => new URL('wish.html#roster', location.href).href;
@@ -2017,16 +2071,17 @@
     const what1 = isStaff ? nextMonthLabel().replace(/^\d+년 /, '') + ' 명단' : ym + ' ' + type + ' 근무표';
     const el = document.createElement('div');
     el.className = 'overlay'; el.style.zIndex = 65;
-    el.innerHTML = '<div class="box" style="text-align:left;width:min(480px,94vw)">' +
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(480px,94vw);max-height:92vh;overflow:auto">' +
       '<h2 style="margin:0 0 6px;font-size:16px">' + what1 + ' 사진으로 입력</h2>' +
       '<p class="note" style="margin:0 0 10px">' + (isStaff ? '다음 달 명단(이름·grade·전입·전출·파견)을 찍어 올리면 <b>관리자 메일</b>로 바로 갑니다.'
-        : '고친 근무표를 찍어 올리고 <b>[사진 읽기]</b>를 누르면 Friday가 칸을 읽어 <b>바뀌는 칸을 분홍 테두리</b>로 보여 줍니다. 확인한 뒤 넣으세요. RN·AN이 같이 찍혀 있으면 차례로 보여 줍니다. (보통 몇 분, 한 장 약 150~400원)') +
+        : '고친 근무표를 찍어 올리면 Friday가 칸을 읽고 표의 합계와 맞춰 봅니다. <b>안 맞는 사람만</b> 확인한 뒤 넣으세요. RN·AN이 같이 찍혀 있으면 차례로 보여 줍니다. (보통 몇 분, 한 장 약 150~400원)') +
       ' (최대 ' + PHOTO_MAX + '장)</p>' +
       '<div style="margin:0 0 10px;padding:8px 10px;border-radius:8px;background:#fff6e0;border:1px solid #f0d48a;font-size:13px;line-height:1.55">' +
       '<b>📸 빠르고 정확하게 읽히는 사진</b><br>' +
       '① <b>고화질</b>로 찍기 (화면 캡처·메신저로 받은 사진보다 원본 사진)<br>' +
       '② <b>근무표 부분만 잘라서</b> 올리기 — 흰 바탕·책상·서명란·메모처럼 의미 없는 부분은 빼 주세요<br>' +
       '③ 폰을 <b>가로로</b>, 위에서 <b>반듯하게</b> · RN·AN 표는 <b>따로 1장씩</b><br>' +
+      (isStaff ? '' : '④ 오른쪽 <b>합계 칸</b>과 아래 <b>낮번·초번·밤번 줄</b>까지 나오게 (읽은 뒤 자동으로 맞춰 봅니다)<br>') +
       '<span class="note">표가 작게 찍히면 Friday가 오래 고민해 늦어지고 비용도 늘어납니다 (흐린 사진은 한 장 최대 약 950원).</span></div>' +
       '<input id="photoFile" type="file" accept="image/*" multiple style="width:100%">' +
       '<div id="photoThumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"></div>' +
@@ -2036,7 +2091,7 @@
       '<div class="bar" style="margin:14px 0 0;justify-content:flex-end">' +
       '<button data-b="close">닫기</button>' +
       (isStaff ? '<button class="primary" data-b="send" disabled>메일로 보내기</button>'
-        : '<button data-b="send" disabled>메일로 보내기</button><button class="primary" data-b="read" disabled>사진 읽기</button>') + '</div></div>';
+        : '<button data-b="send" disabled>메일로 보내기</button><button class="primary" data-b="read" disabled>똑바로예요, 읽기</button>') + '</div></div>';
     document.body.appendChild(el);
     let photos = [];
     const setBtns = on => el.querySelectorAll('[data-b=send],[data-b=read]').forEach(x => { x.disabled = !on; });
@@ -2048,7 +2103,7 @@
       if (files.length > PHOTO_MAX) { $('#photoErr').textContent = '사진은 한 번에 ' + PHOTO_MAX + '장까지입니다.'; return; }
       busy('사진 줄이는 중…');
       try { photos = await Promise.all(files.map(shrinkPhoto)); } catch (err) { $('#photoErr').textContent = err.message; photos = []; } finally { idle(); }
-      $('#photoThumbs').innerHTML = photos.map(p => '<img src="' + p.data + '" alt="" style="height:90px;border:1px solid var(--line);border-radius:6px">').join('');
+      if (photos.length) { try { await photoPreview($('#photoThumbs'), photos, !isStaff); } catch (err) { $('#photoErr').textContent = err.message; } }
       setBtns(photos.length > 0);
     };
     el.addEventListener('click', async e => {
@@ -2067,9 +2122,8 @@
           log(type, what1 + ' 사진 읽기 (' + photos.length + '장' + (r.usage ? ' · 약 ' + r.usage.krw + '원' : '') + ')');
           el.remove();
           if (r.usage) toast('사진 읽기 약 ' + Math.round(r.usage.krw) + '원 (이번 달 ' + r.usage.monthKrw + '원 / 한도 ' + r.usage.capKrw + '원)');
-          // 지금 보던 근무표(type) 먼저, 같이 찍힌 다른 쪽은 그다음
-          const mine = lines.filter(l => l.trim().indexOf(type + '\t') === 0), rest = lines.filter(l => l.trim().indexOf(type + '\t') !== 0);
-          showReadResults({ prev: mine.concat(rest).join('\n') });
+          S.tab = type;   // 지금 보던 근무표 먼저, 같이 찍힌 다른 쪽은 그다음
+          showReadResults({ prev: lines.join('\n'), pages: r.pages, photos });
         } catch (err) {
           $('#photoErr').innerHTML = '읽지 못했습니다.<br><span class="note">' + esc(String((err && err.message) || err)) + '</span>';
           el.querySelectorAll('button,input').forEach(z => { z.disabled = false; });
@@ -3710,7 +3764,7 @@
       else if (files.length) {
         busy('사진 줄이는 중…');
         try { photos[k] = await Promise.all(files.map(shrinkPhoto)); } catch (err) { $('#ppErr').textContent = err.message; photos[k] = []; } finally { idle(); }
-        el.querySelector('[data-thumbs="' + k + '"]').innerHTML = photos[k].map(p => '<img src="' + p.data + '" alt="" style="height:80px;border:1px solid var(--line);border-radius:6px">').join('');
+        if (photos[k].length) { try { await photoPreview(el.querySelector('[data-thumbs="' + k + '"]'), photos[k], k === 'prev'); } catch (err) { $('#ppErr').textContent = err.message; } }
       }
       sendBtn.disabled = !(photos.prev.length || photos.staff.length);
     });
@@ -3738,7 +3792,7 @@
           busy('Friday가 사진을 분석하고 있습니다…', label + ' ' + list.length + '장 · Claude에 맡기는 중', k === 'prev' ? { key: 'photo-roster', sec: 240 } : { key: 'photo-staff', sec: 180 });
           const r = await readPhoto(k === 'prev' ? 'roster' : 'staff', list.map(p => p.b64));
           if (r) {
-            got[k] = r.text; if (r.usage) cost.push(r.usage);
+            got[k] = r.text; if (k === 'prev') { got.pages = r.pages; got.photos = list; } if (r.usage) cost.push(r.usage);
             (P.photos = P.photos || {})[k] = { by: S.user, at: new Date().toISOString(), n: list.length, read: true };
             log('prep', label + ' 사진 읽기 (' + list.length + '장' + (r.usage ? ' · 약 ' + r.usage.krw + '원' : '') + ')');
             continue;
@@ -3814,8 +3868,10 @@
         continue;
       }
       if (d.failed) toast('사진 ' + d.failed + '장을 읽지 못했습니다. 미리 보기에서 빠진 사람이 있으면 그 사진만 다시 읽어 주세요.');
-      if (d.texts.length > 1) { const m = mergeRead(d.texts.map(text => ({ text }))); m.usage = d.usage; return m; }
-      return { ok: true, text: d.texts[0], usage: d.usage };
+      // pages: 어느 사진에서 읽었는지 (확인 화면에서 그 줄을 잘라 보여 줌). 실패한 사진이 있으면 번호는 서버가 준 ids로
+      const pages = d.ids || d.texts.length === images.length ? d.texts.map((text, i) => ({ i: d.ids ? Number(String(d.ids[i]).slice(1)) : i, text })) : null;
+      if (d.texts.length > 1) { const m = mergeRead(d.texts.map(text => ({ text }))); m.usage = d.usage; m.pages = pages; return m; }
+      return { ok: true, text: d.texts[0], usage: d.usage, pages };
     }
   }
   // 여러 장 결과 합치기: 같은 사람(RN/AN+이름)은 칸마다 읽힌 쪽(-·? 아닌 것)을 씀
@@ -3881,17 +3937,235 @@
       String(got.prev).split(/\r?\n/).forEach(l => { const m = l.match(/^\s*(RN|AN)\t(.*)$/); if (m && by[m[1]]) by[m[1]].push(m[2]); });
       TYPES.filter(t => t === S.tab).concat(TYPES.filter(t => t !== S.tab)).forEach(t => {   // 보던 근무표 먼저
         if (!by[t].length) return;
-        const cells = by[t].reduce((a, l) => a + l.split('\t').length - 1, 0);
-        const unk = by[t].reduce((a, l) => a + l.split('\t').slice(1).filter(x => x.trim() === '?').length, 0);
-        const report = '<div style="margin:2px 0 6px;padding:8px 10px;border-radius:8px;background:linear-gradient(90deg,#161a33,#3a2048);color:#fff;font-size:13px">' +
-          '<b style="color:#ff8fb1;font:500 15px Georgia,serif">Friday</b> · 분석 완료 — ' + t + ' <b>' + by[t].length + '명</b> · <b>' + cells.toLocaleString() + '칸</b> 인식' +
-          (unk ? ' · <span style="color:#fff3a0">확인 필요 ' + unk + '칸</span>' : ' · 모든 칸 인식') + '</div>';
-        steps.push(next => { S.tab = t; render(); pasteDialog(t, { text: by[t].join('\n'), then: next, note: report + '<b>분홍 테두리 칸을 사진과 비교</b>한 뒤 넣으세요. (노란 ? 칸은 못 읽어서 그대로 둡니다)' }); });
+        steps.push(next => { S.tab = t; render(); readCheckDialog(t, by[t], readMeta(got.pages || [{ i: -1, text: String(got.text || got.prev) }], t), got.photos || [], next); });
       });
     }
     if (got.staff) steps.push(next => { S.tab = 'prep'; render(); staffReadDialog(got.staff, next); });
     const run = () => { const f = steps.shift(); if (f) f(run); };
     run();
+  }
+
+  // ---------- 사진 읽은 뒤 검산 (표에 인쇄된 합계와 비교) ----------
+  const SUM_LABEL = ['낮', '초', '밤', '휴무', '휴가', '교육'];
+  /** 코드 하나가 각 합계에 더하는 값 (엑셀 통계 수식과 같은 기준) */
+  const sumVec = (c, hol) => [isDayShift(c) ? 1 : 0, isEveShift(c) ? 1 : 0, c === 'N' ? 1 : 0, isOffDay(c, hol) ? 1 : 0,
+    REQ_LEAVE.indexOf(c) >= 0 ? 1 : c === '정A' || c === '정P' ? 0.5 : 0, c === '교' || c === '훈' ? 1 : 0];
+  const sumNum = t => { t = String(t == null ? '' : t).trim(); return /^\d+(\.5)?$/.test(t) ? Number(t) : null; };
+  /** 서버가 같이 읽어 준 줄: 합(사람별 합계) · 일(날짜별 인원) · 자리(사진에서 표 위치 %) */
+  function readMeta(pages, type) {
+    const M = { sums: {}, days: {}, pos: {} };
+    pages.forEach(pg => {
+      const names = []; let at = null;
+      String(pg.text || '').split(/\r?\n/).forEach(l => {
+        const c = l.split('\t').map(s => s.trim());
+        if (c[0] === type && c[1]) names.push(c[1]);
+        else if (c[1] !== type) return;
+        else if (c[0] === '합' && c[2]) M.sums[c[2]] = SUM_LABEL.map((_, i) => sumNum(c[3 + i]));
+        else if (c[0] === '일' && ['낮번', '초번', '밤번'].indexOf(c[2]) >= 0) M.days[c[2]] = c.slice(3).map(sumNum);
+        else if (c[0] === '자리') { const v = c.slice(2, 6).map(Number); if (v.length === 4 && v.every(x => x >= 0 && x <= 100) && v[1] >= v[0] && v[3] > v[2]) at = v; }
+      });
+      if (at && pg.i >= 0) names.forEach((n, k) => { M.pos[n] = { i: pg.i, y: at[0] + (at[1] - at[0]) * (names.length > 1 ? k / (names.length - 1) : 0), h: names.length > 1 ? (at[1] - at[0]) / (names.length - 1) : 3, x0: at[2], x1: at[3] }; });
+    });
+    return M;
+  }
+  /** 읽은 줄을 근무표 사람과 짝지음. 한 글자만 다르게 읽은 이름은 후보가 하나일 때만 짝짓고 확인을 받음 */
+  function readRows(type, lines, meta) {
+    const staff = S.rosters[type].staff, n = monthDays().length, used = {}, rows = [], lost = [];
+    const bares = staff.map(p => bareName(p.name));
+    const items = lines.map(l => { const c = l.split('\t').map(s => s.trim()); return { name: c[0], cells: c.slice(1) }; }).filter(x => x.name);
+    const add = (x, k, guess) => {
+      used[k] = 1;
+      const codes = Array(n).fill('');
+      x.cells.slice(0, n).forEach((t, d) => { codes[d] = t === '?' ? '?' : BLANK.test(t) ? '' : normCode(t) || '?'; });
+      rows.push({ k, name: bares[k], read: x.name, guess, len: x.cells.length, codes, orig: codes.slice(), sums: meta.sums[x.name] || null, pos: meta.pos[x.name] || null, ok: false });
+    };
+    const left = items.filter(x => {
+      const b = bareName(x.name), hit = bares.map((y, i) => (y && y === b ? i : -1)).filter(i => i >= 0);
+      if (hit.length !== 1) return true;
+      if (used[hit[0]]) lost.push(x.name + ' (두 번 읽음)'); else add(x, hit[0], false);
+      return false;
+    });
+    left.forEach(x => {
+      const b = bareName(x.name);
+      const near = bares.map((y, i) => (!used[i] && y && y.length === b.length && [...y].filter((ch, j) => ch !== b[j]).length === 1 ? i : -1)).filter(i => i >= 0);
+      if (near.length === 1) add(x, near[0], true); else lost.push(x.name);
+    });
+    rows.sort((a, b) => a.k - b.k);
+    return { rows, lost, missing: staff.map((p, i) => i).filter(i => !used[i] && bares[i]) };
+  }
+  /** 날짜별 인원 차이: { 낮번: [일마다 읽은 수 - 표], ... } (표에서 못 읽은 날은 null) */
+  function dayDiff(type, rows, meta) {
+    const staff = S.rosters[type].staff, out = {};
+    ['낮번', '초번', '밤번'].forEach((lab, i) => {
+      out[lab] = monthDays().map((x, d) => {
+        const want = (meta.days[lab] || [])[d]; if (want == null) return null;
+        return rows.filter(r => staff[r.k].group !== '실습').reduce((a, r) => a + sumVec(r.codes[d], x.holiday)[i], 0) - want;
+      });
+    });
+    return out;
+  }
+  const rowDiff = r => {
+    if (!r.sums) return SUM_LABEL.map(() => null);
+    const days = monthDays(), v = SUM_LABEL.map(() => 0);
+    r.codes.forEach((c, d) => sumVec(c, days[d].holiday).forEach((x, i) => { v[i] += x; }));
+    return v.map((x, i) => (r.sums[i] == null ? null : x - r.sums[i]));
+  };
+  /** 한 칸만 바꾸면 합계가 맞는 곳을 찾음. 날짜별 인원도 같이 맞아지는 칸 → 지금 근무표와 같아지는 칸 순. 못 좁히면 빈 목록 */
+  function suspects(type, r, dd) {
+    const days = monthDays(), diff = rowDiff(r);
+    if (!diff.some(x => x)) return [];
+    const now = S.rosters[type].staff[r.k].codes, list = [];
+    days.forEach((x, d) => {
+      const v0 = sumVec(r.codes[d], x.holiday);
+      [x.holiday ? '1' : 'D', 'E', 'N', '휴', '정', '교'].forEach(c => {
+        const v1 = sumVec(c, x.holiday);
+        if (diff.some((z, i) => z != null && z - v0[i] + v1[i] !== 0)) return;
+        // 지금 근무표에 같은 시간대 코드가 있으면 그 이름으로 (E비·1비·C 등)
+        const same = now[d] && sumVec(now[d], x.holiday).join() === v1.join();
+        let s = 0;
+        ['낮번', '초번', '밤번'].forEach((lab, i) => { const z = dd[lab][d]; if (z != null && v1[i] !== v0[i]) s += (Math.abs(z) - Math.abs(z - v0[i] + v1[i])) * 10; });
+        list.push({ d, to: same ? now[d] : c, s: s + (same ? 1 : 0) });
+      });
+    });
+    const best = Math.max(...list.map(x => x.s));
+    return best > 0 ? list.filter(x => x.s === best).slice(0, 3) : [];
+  }
+  /** 코드 고르기 작은 창 */
+  function codePick(title, cur, cb) {
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 70;
+    el.innerHTML = '<div class="box" style="text-align:left;width:min(340px,92vw)"><b>' + esc(title) + '</b><div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:10px 0">' +
+      CODE_LIST.map(c => '<button data-c="' + esc(c) + '" class="' + (c === cur ? 'primary' : '') + '" style="min-height:42px;padding:0">' + esc(c) + '</button>').join('') + '</div><button data-c="" style="width:100%;min-height:40px">닫기</button></div>';
+    document.body.appendChild(el);
+    el.onclick = e => { const b = e.target.closest('[data-c]'); if (!b && e.target !== el) return; el.remove(); if (b && b.dataset.c) cb(b.dataset.c); };
+  }
+  /** 사진 읽은 뒤 확인 창: 합계가 안 맞는 사람만 카드로. 전체 표는 접어 둠. 넣는 건 사람이 누름 */
+  function readCheckDialog(type, lines, meta, photos, then) {
+    closePicker();
+    const staff = S.rosters[type].staff, days = monthDays(), nD = days.length, W = 36, NW = 58;
+    const { rows, lost, missing } = readRows(type, lines, meta);
+    const dayOk = {}; let peopleOk = !lost.length && !missing.length, openAll = false, err = '';
+    const st = r => { const df = rowDiff(r); return { df, bad: df.some(x => x) || r.codes.some(c => c === '?') || (r.guess && !r.named) || r.len !== nD }; };
+    const watch = rows.filter(r => st(r).bad);   // 처음에 문제였던 사람: 고친 뒤에도 카드를 남겨 되돌릴 수 있게
+    const el = document.createElement('div');
+    el.className = 'overlay'; el.style.zIndex = 65;
+    const box = document.createElement('div');
+    box.className = 'box'; box.style.cssText = 'text-align:left;width:min(720px,95vw);max-height:92vh;overflow:auto';
+    el.appendChild(box); document.body.appendChild(el);
+    const changes = r => r.codes.map((c, d) => (c && c !== '?' && c !== (staff[r.k].codes[d] || '') ? { d, from: staff[r.k].codes[d] || '', to: c } : null)).filter(Boolean);
+    const cell = (r, d, mark) => {
+      const c = r.codes[d], edited = c !== r.orig[d], q = c === '?';
+      const line = mark || q ? '#d32f2f' : edited ? '#2e7d32' : '';
+      return '<button data-cell="' + r.k + ':' + d + '" aria-label="' + esc(r.name) + ' ' + (d + 1) + '일 ' + esc(c || '빈칸') + '" style="flex:none;width:' + W + 'px;height:34px;padding:0;border-radius:0;border:1px solid var(--line);' + cellStyle(c, '') +
+        (line ? 'outline:3px solid ' + line + ';outline-offset:-3px;' : '') + (q ? 'background:#fff3a0;' : '') + '">' + esc(c) + '</button>';
+    };
+    // 사진에서 그 사람 줄(위아래 한 줄 더)을 잘라 칸 너비에 맞춤
+    const strip = r => {
+      const p = r.pos, ph = p && photos[p.i]; if (!ph) return '<div class="note">사진에서 이 줄의 위치를 못 찾았습니다. 원본 사진과 비교해 주세요.</div>';
+      return '<div data-strip="' + r.k + '" style="position:relative;overflow:hidden;width:' + W * nD + 'px;height:60px;background:#eee"></div>';
+    };
+    const drawStrips = () => box.querySelectorAll('[data-strip]').forEach(s => {
+      const r = rows.find(x => x.k === Number(s.dataset.strip)), p = r.pos, img = new Image();
+      img.onload = () => {
+        const z = W * (nD - 1) / ((p.x1 - p.x0) / 100 * img.naturalWidth);   // 1일 칸 가운데 ~ 말일 칸 가운데
+        const h = Math.max(48, Math.min(130, p.h * 3 / 100 * img.naturalHeight * z));
+        s.style.height = h + 'px';
+        img.alt = r.name + ' 줄 사진';
+        img.style.cssText = 'position:absolute;max-width:none;width:' + img.naturalWidth * z + 'px;left:' + (W / 2 - p.x0 / 100 * img.naturalWidth * z) + 'px;top:' + (h / 2 - p.y / 100 * img.naturalHeight * z) + 'px';
+        s.appendChild(img);
+        // 위아래 줄은 흐리게: 가운데가 이 사람 줄
+        ['top', 'bottom'].forEach(z2 => { const m = document.createElement('div'); m.style.cssText = 'position:absolute;left:0;right:0;' + z2 + ':0;height:27%;background:rgba(255,255,255,.62)'; s.appendChild(m); });
+      };
+      img.src = photos[p.i].data;
+    });
+    const card = (r, dd) => {
+      const { df, bad } = st(r), sus = suspects(type, r, dd), done = !bad || r.ok;
+      const why = [];
+      if (r.guess && !r.named) why.push('이름을 "' + esc(r.read) + '"(으)로 읽었습니다. <b>' + esc(r.name) + '</b> 줄이 맞나요?');
+      if (r.len !== nD) why.push('칸을 ' + r.len + '개 읽었습니다 (' + nD + '개여야 함). 줄이 밀렸을 수 있습니다.');
+      df.forEach((x, i) => { if (x) why.push(SUM_LABEL[i] + ': 표 ' + r.sums[i] + ', 읽은 것 ' + (r.sums[i] + x)); });
+      if (r.codes.some(c => c === '?')) why.push('못 읽은 칸 ' + r.codes.map((c, d) => (c === '?' ? d + 1 + '일' : '')).filter(Boolean).join('·'));
+      if (!done && !sus.length && df.some(x => x)) why.push('<span class="note">어느 칸인지 좁히지 못했습니다. 사진과 비교해 틀린 칸을 누르세요. 앞에서 다른 사람을 잘못 고쳤을 수도 있습니다.</span>');
+      const mark = {}; if (!r.ok) sus.forEach(x => { mark[x.d] = 1; });
+      return '<div data-card="' + r.k + '" style="border:1.5px solid ' + (done ? '#a5d6a7' : '#ef9a9a') + ';border-radius:10px;padding:10px;margin:0 0 10px">' +
+        '<b>' + esc(r.name) + '</b>' + (done ? ' <span style="color:#2e7d32">✓ ' + (bad ? '사진과 같다고 확인함' : '표와 맞아요') + '</span>' : '') +
+        (why.length ? '<div style="font-size:13px;margin:2px 0 6px">' + why.join('<br>') + '</div>' : '') +
+        '<div data-scroll="' + r.k + '" data-to="' + (sus.length ? sus[0].d : r.codes.indexOf('?')) + '" style="overflow-x:auto;padding-bottom:4px"><div style="width:' + W * nD + 'px"><div class="note" style="position:sticky;left:0;display:inline-block">사진 (가운데 줄)</div>' + strip(r) +
+        '<div class="note" style="margin-top:4px;position:sticky;left:0;display:inline-block">읽은 것 (칸을 누르면 고칩니다)</div><div style="display:flex">' + days.map((x, d) => '<span style="flex:none;width:' + W + 'px;text-align:center;font-size:11px;' + (x.holiday ? 'color:#c62828' : '') + '">' + (d + 1) + '</span>').join('') + '</div>' +
+        '<div style="display:flex">' + days.map((x, d) => cell(r, d, mark[d])).join('') + '</div></div></div>' +
+        '<div class="bar" style="margin:8px 0 0;flex-wrap:wrap">' +
+        (done ? '' : (sus.length > 1 ? '<span class="note" style="width:100%">빨간 칸 중 하나가 틀린 것 같습니다. 사진과 비교해 고르세요.</span>' : '') +
+          sus.map(x => '<button class="' + (sus.length > 1 ? '' : 'primary') + '" data-fix="' + r.k + ':' + x.d + ':' + esc(x.to) + '" style="min-height:40px">' + (x.d + 1) + '일 고치기: ' + esc(r.codes[x.d] || '빈칸') + ' → ' + esc(x.to) + '</button>').join('') +
+          '<button data-same="' + r.k + '" style="min-height:40px">' + (r.guess && !r.named ? '이 사람이 맞아요' : '사진과 같아요') + '</button>') +
+        (r.ok || r.named || r.codes.some((c, d) => c !== r.orig[d]) ? '<button data-back="' + r.k + '" style="min-height:40px">↩ 되돌리기</button>' : '') + '</div></div>';
+    };
+    const draw = keep => {
+      const top = box.scrollTop, side = {}; box.querySelectorAll('[data-scroll],[data-full]').forEach(x => { side[x.dataset.scroll || 'full'] = x.scrollLeft; });
+      const dd = dayDiff(type, rows, meta);
+      rows.forEach(r => { if (st(r).bad && watch.indexOf(r) < 0) watch.push(r); });
+      const open = watch.filter(r => st(r).bad && !r.ok), good = rows.filter(r => !st(r).bad && r.sums), nosum = rows.filter(r => !r.sums || r.sums.every(x => x == null));
+      const total = rows.reduce((a, r) => a + changes(r).length, 0);
+      // 날짜별 인원만 안 맞는 날: 사람 확인이 끝난 뒤에 보여 줌 (대부분 사람 칸을 고치면 같이 풀림)
+      const badDays = []; if (!open.length && !missing.length && !lost.length) days.forEach((x, d) => { const w = ['낮번', '초번', '밤번'].filter(l => dd[l][d]); if (w.length) badDays.push({ d, w }); });
+      const dayOpen = badDays.filter(x => !dayOk[x.d]);
+      const noDays = !Object.keys(meta.days).length;
+      let h = '<h2 style="margin:0 0 6px;font-size:16px">' + type + ' 사진 읽은 결과</h2>';
+      if (good.length) h += '<div style="color:#2e7d32;font-weight:700">✓ ' + good.length + '명은 합계가 맞아요</div>';
+      if (open.length) h += '<div style="color:#c62828;font-weight:700">' + open.length + '명만 확인해 주세요</div>';
+      if (nosum.length) h += '<div style="background:#fff6e0;border:1px solid #f0d48a;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:13px">' + (nosum.length === rows.length ? '사진에서 합계 칸을 읽지 못해 <b>검산을 못 했습니다.</b> 아래 전체 표를 사진과 비교해 주세요.' : '합계를 못 읽어 검산 못 한 사람: ' + nosum.map(r => esc(r.name)).join(', ')) + '</div>';
+      else if (noDays) h += '<div class="note">날짜별 인원 줄은 못 읽어, 사람별 합계만 맞춰 봤습니다.</div>';
+      h += '<div style="height:8px"></div>';
+      if (!peopleOk || lost.length || missing.length) h += '<div data-card="people" style="border:1.5px solid ' + (peopleOk ? '#a5d6a7' : '#ef9a9a') + ';border-radius:10px;padding:10px;margin:0 0 10px;font-size:14px">' +
+        (missing.length ? '<div><b>사진에서 못 읽은 사람:</b> ' + missing.map(i => esc(bareName(staff[i].name))).join(', ') + '<br><span class="note">이 사람들 근무는 지금 그대로 둡니다.</span></div>' : '') +
+        (lost.length ? '<div><b>명단에 없는 이름:</b> ' + lost.map(esc).join(', ') + '<br><span class="note">이 줄은 넣지 않습니다.</span></div>' : '') +
+        (peopleOk ? '<span style="color:#2e7d32">✓ 확인함</span>' : '<button data-people="1" style="min-height:40px;margin-top:6px">알겠어요, 그대로 진행</button>') + '</div>';
+      h += watch.map(r => card(r, dd)).join('');
+      h += badDays.map(({ d, w }) => '<div data-card="d' + d + '" style="border:1.5px solid ' + (dayOk[d] ? '#a5d6a7' : '#ef9a9a') + ';border-radius:10px;padding:10px;margin:0 0 10px"><b>' + (d + 1) + '일 인원이 안 맞아요</b>' + (dayOk[d] ? ' <span style="color:#2e7d32">✓ 확인함</span>' : '') +
+        '<div style="font-size:13px;margin:2px 0 6px">' + w.map(l => l + ': 표 ' + meta.days[l][d] + '명, 읽은 것 ' + (meta.days[l][d] + dd[l][d]) + '명').join('<br>') + '<br><span class="note">그날 근무를 사진과 비교하고, 틀린 사람을 누르세요.</span></div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:4px">' + rows.filter(r => r.codes[d]).map(r => '<button data-cell="' + r.k + ':' + d + '" style="padding:6px 8px;font-size:13px">' + esc(r.name) + ' <b>' + esc(r.codes[d]) + '</b></button>').join('') + '</div>' +
+        (dayOk[d] ? '' : '<button data-dayok="' + d + '" style="min-height:40px;margin-top:8px">사진과 같아요</button>') + '</div>').join('');
+      const showAll = openAll || (nosum.length === rows.length && openAll !== null);
+      h += '<button data-all="1" style="width:100%;min-height:40px">' + (showAll ? '전체 표 접기' : '전체 표 보기') + '</button>';
+      if (showAll) h += '<div class="note" style="margin:6px 0"><span style="outline:2px solid #e0457b;outline-offset:-2px;padding:0 4px">분홍 테두리</span> = 지금 근무표와 다른 칸 · 칸을 누르면 고칩니다</div><div data-full="1" style="overflow:auto"><table style="border-collapse:collapse;white-space:nowrap;font-size:12px"><tr><th></th>' +
+        days.map((x, d) => '<th style="padding:2px 0;min-width:28px;' + (x.holiday ? 'color:#c62828' : '') + '">' + (d + 1) + '</th>').join('') + '</tr>' +
+        rows.map(r => { const to = {}; changes(r).forEach(c => { to[c.d] = 1; }); return '<tr><td style="position:sticky;left:0;background:#fff;min-width:' + NW + 'px;border:1px solid var(--line);padding:2px 4px">' + esc(r.name) + '</td>' +
+          r.codes.map((c, d) => '<td data-cell="' + r.k + ':' + d + '" style="cursor:pointer;text-align:center;border:1px solid var(--line);padding:4px 0;' + cellStyle(c, '') + (c === '?' ? 'background:#fff3a0;' : '') + (to[d] ? 'font-weight:700;outline:2px solid #e0457b;outline-offset:-2px' : '') + '">' + esc(c) + '</td>').join('') + '</tr>'; }).join('') + '</table></div>';
+      h += '<div class="err" id="rcErr" aria-live="polite" style="margin-top:8px">' + esc(err) + '</div><div class="bar" style="margin:8px 0 0;justify-content:flex-end"><button data-close="1">닫기</button><button class="primary" data-put="1" style="min-height:44px">' + (total ? '확인하고 넣기 (' + total + '칸)' : '바뀌는 칸 없음 · 닫기') + '</button></div>';
+      box.innerHTML = h; drawStrips();
+      box.querySelectorAll('[data-scroll]').forEach(x => { const k = x.dataset.scroll, to = Number(x.dataset.to); x.scrollLeft = keep && side[k] !== undefined ? side[k] : to > 0 ? Math.max(0, to * W - 120) : 0; });
+      const full = box.querySelector('[data-full]'); if (full && side.full) full.scrollLeft = side.full;
+      box.scrollTop = keep ? top : 0;
+      return { open, dayOpen, total };
+    };
+    let now = draw();
+    const again = () => { err = ''; now = draw(true); };
+    const rowOf = k => rows.find(r => r.k === Number(k));
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-cell],[data-fix],[data-same],[data-back],[data-people],[data-dayok],[data-all],[data-close],[data-put]'); if (!b) return;
+      const g = b.dataset;
+      if (g.close) { el.remove(); if (then) then(); return; }
+      if (g.cell) {
+        const [k, d] = g.cell.split(':').map(Number), r = rowOf(k);
+        codePick(r.name + ' ' + (d + 1) + '일', r.codes[d], c => { r.codes[d] = c; r.ok = false; if (watch.indexOf(r) < 0) watch.push(r); again(); });
+        return;
+      }
+      if (g.fix) { const [k, d, c] = g.fix.split(':'); rowOf(k).codes[Number(d)] = c; again(); return; }
+      if (g.same) { const r = rowOf(g.same); if (r.guess && !r.named) r.named = true; else r.ok = true; again(); return; }
+      if (g.back) { const r = rowOf(g.back); r.codes = r.orig.slice(); r.ok = false; r.named = false; again(); return; }
+      if (g.people) { peopleOk = true; again(); return; }
+      if (g.dayok) { dayOk[g.dayok] = true; again(); return; }
+      if (g.all) { openAll = b.textContent.indexOf('접기') >= 0 ? null : true; again(); return; }
+      if (!now.total) { el.remove(); if (then) then(); return; }
+      const first = !peopleOk ? 'people' : now.open.length ? String(now.open[0].k) : now.dayOpen.length ? 'd' + now.dayOpen[0].d : '';
+      if (first) {
+        err = first === 'people' ? '못 읽은 사람을 먼저 확인해 주세요.' : now.open.length ? now.open[0].name + ' 줄을 먼저 확인해 주세요.' : (now.dayOpen[0].d + 1) + '일 인원을 먼저 확인해 주세요.';
+        now = draw(true); const c = box.querySelector('[data-card="' + first + '"]'); if (c) c.scrollIntoView({ block: 'center' });
+        toast(err); return;
+      }
+      b.disabled = true;
+      await applyPaste(type, rows.map(r => ({ k: r.k, ch: changes(r) })), '사진', () => el.remove());
+      if (then) setTimeout(then, 2500);
+    });
   }
 
   function staffReadDialog(text, then) {
